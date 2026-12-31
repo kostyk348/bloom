@@ -245,3 +245,47 @@ pub fn copy_into(path: str, dest_dir: str) -> bool needs { std.sys.Fs } {
         _ => false
     }
 }
+
+/// Moves `path` into `dest_dir` (rename, falling back to copy + remove).
+pub fn move_into(path: str, dest_dir: str) -> bool needs { std.sys.Fs } {
+    let name: str = base_name(path.clone())
+    let dest: str = unique_child(dest_dir.clone(), name.clone())
+    let renamed: bool = try {
+        std.sys.Fs.rename(path.clone(), dest.clone())?
+        true
+    } catch {
+        _ => false
+    }
+    if renamed { return true }
+    let copied: bool = try {
+        let _ = std.sys.Fs.copy_file(path.clone(), dest.clone())?
+        true
+    } catch {
+        _ => false
+    }
+    if !copied { return false }
+    try {
+        std.sys.Fs.remove_tree(path.clone())?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+/// Expands a destination typed in a prompt: `~`, `~/x` and relative paths (against `base`).
+pub fn expand_path(p: str, base: str, home: str) -> str {
+    if p.len() == 0u64 { return base.clone() }
+    let b: [u8] = p.clone()
+    if b.len() >= 1u64 && b[0] == 126u8 {
+        if b.len() == 1u64 { return home.clone() }
+        if b.len() >= 2u64 && b[1] == 47u8 {
+            let rest: Vec<u8> = []
+            let i: u64 = 2u64
+            while i < b.len() { rest.push(b[i]); i += 1u64 }
+            return "${home}/${rest.to_str() ?? ""}"
+        }
+    }
+    if b[0] == 47u8 { return p.clone() }
+    if base == "/".clone() { return "/${p}" }
+    "${base}/${p}"
+}

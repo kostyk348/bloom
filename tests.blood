@@ -260,3 +260,13 @@ test "fm_ops: iso_date, field and journal_lines" {
     assert ls.len() == 2u64
     assert (ls.get(1) ?? "").clone() == "y"
 }
+
+test "fm_ops: expand_path handles ~, absolute and relative destinations" {
+    let home: str = "/home/u".clone()
+    assert expand_path("sub".clone(), "/tmp/d".clone(), home.clone()) == "/tmp/d/sub"
+    assert expand_path("/abs".clone(), "/tmp/d".clone(), home.clone()) == "/abs"
+    assert expand_path("~".clone(), "/tmp/d".clone(), home.clone()) == "/home/u"
+    assert expand_path("~/x".clone(), "/tmp/d".clone(), home.clone()) == "/home/u/x"
+    assert expand_path("y".clone(), "/".clone(), home.clone()) == "/y"
+    assert expand_path("".clone(), "/tmp/d".clone(), home.clone()) == "/tmp/d"
+}

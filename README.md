@@ -230,3 +230,17 @@ Verified by `scripts/smoke_ops.sh` (pty session: `n box ⏎`, `↓↓ d`, `u`, `
 
 **Boundaries:** undo covers trash only (copy/move/rename undo is next); `copy_into` exists but has no key
 binding (needs a second pane to pick a destination); no progress bars for large trees yet.
+
+## Copy / move with destination prompt (v0.9.0)
+
+`c` prompts `copy to dir`, `m` prompts `move to dir`; the typed destination goes through
+`expand_path(text, current_dir, HOME)` (`~`, `~/x`, absolute, relative). `copy_into` picks a
+collision-free name (`alpha.txt`, `alpha.txt.2`), `move_into` renames and falls back to copy+remove
+across devices. Verified together with mkdir/rename/trash/undo by `scripts/smoke_ops.sh`
+→ `SMOKE_OPS OK`; `blood test` — 20 tests (adds `expand_path`).
+
+Bug caught by that smoke: the prompt buffer doubled as the label, so `c` typed `"copy to dir: sub"` into
+the path and every copy/move failed — labels now live in `status`, the buffer stays empty.
+
+**Boundaries:** single selection, no overwrite dialog (a clash silently becomes `name.2`), no progress
+for large trees, no directory copy (files only).
