@@ -1,0 +1,196 @@
+// widgets.blood — immediate-mode widgets for bloom: one Ui state (mouse + hot/active ids),
+// widgets take (ui, scene, id, rect) and return their interaction result.
+namespace bloom
+
+pub struct Ui {
+    mx: f32
+    my: f32
+    down: bool
+    clicked: bool
+    wheel: f32
+    hot: u64
+    active: u64
+    focus: u64
+    fbytes: Vec<u8>
+}
+
+pub fn ui_new(fbytes: Vec<u8>) -> Ui {
+    Ui { mx: -1000.0f32, my: -1000.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: fbytes.clone() }
+}
+
+pub fn ui_hit(ui: Ui, x: f32, y: f32, w: f32, h: f32) -> bool {
+    if ui.mx >= x && ui.mx < x + w && ui.my >= y && ui.my < y + h { true } else { false }
+}
+
+fn clampi(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+/// Advance width of `txt` at `size` (no rasterization).
+pub fn text_width(fbytes: [u8], size: f32, txt: str) -> f32 {
+    let mut_face: text.font.Face = try {
+        text.font.Face.from_bytes(fbytes)?
+    } catch {
+        _ => return 0.0f32
+    }
+    let upm: f32 = text.font.Face.metrics(mut_face).units_per_em.to_f32()
+    let scale: f32 = if upm > 0.0f32 { size / upm } else { 0.01f32 }
+    let tb: [u8] = txt.clone()
+    let w: f32 = 0.0f32
+    let i: u64 = 0u64
+    while i < tb.len() {
+        let b0: u8 = tb[i]
+        let cp: u32 = b0.to_u32()
+        let adv_bytes: u64 = 1u64
+        if (b0 & 224u8) == 192u8 && i + 1u64 < tb.len() {
+            cp = ((b0 & 31u8).to_u32() << 6u32) | (tb[i + 1u64] & 63u8).to_u32()
+            adv_bytes = 2u64
+        } else if (b0 & 240u8) == 224u8 && i + 2u64 < tb.len() {
+            cp = ((b0 & 15u8).to_u32() << 12u32) | ((tb[i + 1u64] & 63u8).to_u32() << 6u32) | (tb[i + 2u64] & 63u8).to_u32()
+            adv_bytes = 3u64
+        }
+        match text.font.Face.glyph_id(mut_face, cp) {
+            .Some(gid) => { w = w + text.font.Face.advance_width(mut_face, gid).to_f32() * scale }
+            .None => { w = w + size * 0.5f32 }
+        }
+        i += adv_bytes
+    }
+    w
+}
+
+/// Draws text with a left-top origin (x, y) — baseline computed from the font ascent.
+pub fn draw_text_top(mut s: Scene, fbytes: [u8], x: f32, y: f32, size: f32, txt: str, c: Color) -> f32 {
+    let base: f32 = y + size * 0.80f32
+    draw_text(mut s, fbytes, x, base, size, txt, c)
+}
+
+/// Filled button. Returns true when clicked this frame.
+pub fn button(mut ui: Ui, mut s: Scene, id: u64, x: f32, y: f32, w: f32, h: f32, label: str, size: f32) -> bool {
+    let hovered: bool = ui_hit(ui, x, y, w, h)
+    if hovered { ui.hot = id }
+    let clicked: bool = hovered && ui.clicked
+    if clicked { ui.active = id; ui.focus = id }
+    let bg: Color = if ui.active == id && ui.down { col(180u8, 26u8, 31u8) } else if hovered { col(196u8, 32u8, 38u8) } else { col(146u8, 18u8, 24u8) }
+    rrect(mut s, x, y, w, h, 6.0f32, bg)
+    rstroke(mut s, x, y, w, h, 6.0f32, 1.5f32, col(255u8, 138u8, 31u8))
+    let tw: f32 = text_width(ui.fbytes.clone(), size, label.clone())
+    let tx: f32 = x + (w - tw) * 0.5f32
+    let ty: f32 = y + (h - size) * 0.5f32 - size * 0.02f32
+    let _ = draw_text_top(mut s, ui.fbytes.clone(), tx, ty, size, label, col(226u8, 221u8, 210u8))
+    clicked
+}
+
+/// Ghost button (outline only). Returns true when clicked.
+pub fn ghost_button(mut ui: Ui, mut s: Scene, id: u64, x: f32, y: f32, w: f32, h: f32, label: str, size: f32) -> bool {
+    let hovered: bool = ui_hit(ui, x, y, w, h)
+    if hovered { ui.hot = id }
+    let clicked: bool = hovered && ui.clicked
+    if clicked { ui.active = id; ui.focus = id }
+    let border: Color = if hovered { col(255u8, 138u8, 31u8) } else { col(79u8, 127u8, 122u8) }
+    if hovered { rrect(mut s, x, y, w, h, 6.0f32, col(26u8, 34u8, 42u8)) }
+    rstroke(mut s, x, y, w, h, 6.0f32, 1.0f32, border)
+    let tw: f32 = text_width(ui.fbytes.clone(), size, label.clone())
+    let tx: f32 = x + (w - tw) * 0.5f32
+    let ty: f32 = y + (h - size) * 0.5f32 - size * 0.02f32
+    let _ = draw_text_top(mut s, ui.fbytes.clone(), tx, ty, size, label, col(226u8, 221u8, 210u8))
+    clicked
+}
+
+/// Pill toggle. Returns the new boolean state.
+pub fn toggle(mut ui: Ui, mut s: Scene, id: u64, x: f32, y: f32, w: f32, h: f32, value: bool) -> bool {
+    let hovered: bool = ui_hit(ui, x, y, w, h)
+    if hovered { ui.hot = id }
+    let clicked: bool = hovered && ui.clicked
+    if clicked { ui.active = id; ui.focus = id }
+    let v: bool = if clicked { !value } else { value }
+    let bg: Color = if v { col(79u8, 127u8, 122u8) } else { col(30u8, 40u8, 50u8) }
+    rrect(mut s, x, y, w, h, h * 0.5f32, bg)
+    rstroke(mut s, x, y, w, h, h * 0.5f32, 1.0f32, if hovered { col(255u8, 138u8, 31u8) } else { col(46u8, 60u8, 72u8) })
+    let kr: f32 = h * 0.5f32 - 4.0f32
+    let kx: f32 = if v { x + w - h * 0.5f32 } else { x + h * 0.5f32 }
+    circle(mut s, kx, y + h * 0.5f32, kr, if v { col(226u8, 221u8, 210u8) } else { col(120u8, 132u8, 144u8) })
+    v
+}
+
+/// Horizontal slider; returns the value in 0..1. Dragging works while the mouse is down.
+pub fn slider(mut ui: Ui, mut s: Scene, id: u64, x: f32, y: f32, w: f32, value: f32) -> f32 {
+    let h: f32 = 20.0f32
+    let hovered: bool = ui_hit(ui, x, y - 6.0f32, w, h + 12.0f32)
+    if hovered { ui.hot = id }
+    if ui.clicked && hovered { ui.active = id; ui.focus = id }
+    let mut_v: f32 = value
+    if ui.active == id && ui.down {
+        mut_v = clampi((ui.mx - x) / w, 0.0f32, 1.0f32)
+    }
+    let ty: f32 = y + h * 0.5f32 - 4.0f32
+    rrect(mut s, x, ty, w, 8.0f32, 4.0f32, col(26u8, 34u8, 42u8))
+    rrect(mut s, x, ty, w * mut_v, 8.0f32, 4.0f32, col(255u8, 138u8, 31u8))
+    let tx: f32 = x + w * mut_v
+    circle(mut s, tx, y + h * 0.5f32, 9.0f32, col(226u8, 221u8, 210u8))
+    if ui.active == id { circle(mut s, tx, y + h * 0.5f32, 12.0f32, cola(255u8, 138u8, 31u8, 70u8)) }
+    mut_v
+}
+
+/// Checkbox with a label. Returns the new state.
+pub fn checkbox(mut ui: Ui, mut s: Scene, id: u64, x: f32, y: f32, label: str, value: bool, size: f32) -> bool {
+    let box_s: f32 = 18.0f32
+    let tw: f32 = text_width(ui.fbytes.clone(), size, label.clone())
+    let hovered: bool = ui_hit(ui, x, y, box_s + 10.0f32 + tw, box_s)
+    if hovered { ui.hot = id }
+    let clicked: bool = hovered && ui.clicked
+    if clicked { ui.active = id; ui.focus = id }
+    let v: bool = if clicked { !value } else { value }
+    rrect(mut s, x, y, box_s, box_s, 4.0f32, if v { col(255u8, 138u8, 31u8) } else { col(18u8, 24u8, 31u8) })
+    rstroke(mut s, x, y, box_s, box_s, 4.0f32, 1.0f32, if hovered { col(255u8, 180u8, 90u8) } else { col(79u8, 127u8, 122u8) })
+    if v {
+        line(mut s, x + 4.0f32, y + 9.5f32, x + 8.0f32, y + 13.5f32, 2.2f32, col(18u8, 24u8, 31u8))
+        line(mut s, x + 8.0f32, y + 13.5f32, x + 14.0f32, y + 5.0f32, 2.2f32, col(18u8, 24u8, 31u8))
+    }
+    let _ = draw_text_top(mut s, ui.fbytes.clone(), x + box_s + 10.0f32, y + (box_s - size) * 0.5f32, size, label, col(226u8, 221u8, 210u8))
+    v
+}
+
+/// List row. Returns true when clicked this frame.
+pub fn list_row(mut ui: Ui, mut s: Scene, id: u64, x: f32, y: f32, w: f32, h: f32, label: str, sub: str, selected: bool, size: f32) -> bool {
+    let hovered: bool = ui_hit(ui, x, y, w, h)
+    if hovered { ui.hot = id }
+    let clicked: bool = hovered && ui.clicked
+    if clicked { ui.active = id; ui.focus = id }
+    if selected {
+        rrect(mut s, x, y, w, h, 5.0f32, col(36u8, 52u8, 66u8))
+        rect(mut s, x, y + 4.0f32, 3.0f32, h - 8.0f32, col(255u8, 138u8, 31u8))
+    } else if hovered {
+        rrect(mut s, x, y, w, h, 5.0f32, col(24u8, 32u8, 40u8))
+    }
+    let _ = draw_text_top(mut s, ui.fbytes.clone(), x + 12.0f32, y + (h - size) * 0.5f32, size, label, if selected { col(240u8, 236u8, 228u8) } else { col(198u8, 206u8, 214u8) })
+    if sub.len() > 0u64 {
+        let sw: f32 = text_width(ui.fbytes.clone(), size - 2.0f32, sub.clone())
+        let _ = draw_text_top(mut s, ui.fbytes.clone(), x + w - sw - 12.0f32, y + (h - size) * 0.5f32 + 1.0f32, size - 2.0f32, sub, col(120u8, 132u8, 144u8))
+    }
+    clicked
+}
+
+/// Panel: dark rounded card with a border and an optional title. Returns the content rect y.
+pub fn panel(mut s: Scene, fbytes: [u8], x: f32, y: f32, w: f32, h: f32, title: str, size: f32) -> f32 {
+    rrect(mut s, x, y, w, h, 8.0f32, col(14u8, 19u8, 25u8))
+    rstroke(mut s, x, y, w, h, 8.0f32, 1.0f32, col(40u8, 52u8, 64u8))
+    if title.len() > 0u64 {
+        let _ = draw_text_top(mut s, fbytes, x + 14.0f32, y + 10.0f32, size, title, col(140u8, 152u8, 164u8))
+        rect(mut s, x + 14.0f32, y + 10.0f32 + size + 8.0f32, w - 28.0f32, 1.0f32, col(32u8, 42u8, 52u8))
+        y + 10.0f32 + size + 16.0f32
+    } else {
+        y + 10.0f32
+    }
+}
+
+/// Thin scrollbar drawn at the right edge of a viewport. `total` = content height, `view` = viewport height.
+pub fn scrollbar(mut s: Scene, x: f32, y: f32, h: f32, total: f32, view: f32, offset: f32) {
+    if total <= view { return }
+    let frac: f32 = view / total
+    let thumb_h: f32 = if h * frac < 20.0f32 { 20.0f32 } else { h * frac }
+    let max_off: f32 = total - view
+    let tpos: f32 = if max_off > 0.0f32 { offset / max_off } else { 0.0f32 }
+    let ty: f32 = y + (h - thumb_h) * clampi(tpos, 0.0f32, 1.0f32)
+    rrect(mut s, x, y, 6.0f32, h, 3.0f32, col(22u8, 29u8, 36u8))
+    rrect(mut s, x, ty, 6.0f32, thumb_h, 3.0f32, col(79u8, 127u8, 122u8))
+}

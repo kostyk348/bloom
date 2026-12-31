@@ -1,5 +1,5 @@
-// text.blood — TrueType text for bloom: pkg/text/font outlines → flattened polylines →
-// 4x4 supersampled coverage mask → a Mask shape in the Scene.
+// text.blood — TrueType text for bloom: outlines → flattened polylines → 4x4 supersampled
+// coverage mask → a mask shape (kind 9) in the Scene. Masks are cached per (glyph, size).
 namespace bloom
 
 pub struct Pt {
@@ -13,6 +13,7 @@ pub struct Mask {
     w: u64
     h: u64
     cov: Vec<u8>
+    key: u64
 }
 
 pub struct GlyphSink {
@@ -82,9 +83,8 @@ fn cross_ab(a: Pt, b: Pt, px: f32, py: f32) -> f32 {
     (b.x - a.x) * (py - a.y) - (px - a.x) * (b.y - a.y)
 }
 
-/// Non-zero winding test of (px, py) against the flattened contours.
 fn winding_inside(pts: Vec<Pt>, starts: Vec<u64>, px: f32, py: f32) -> bool {
-    let mut_wind: i64 = 0
+    let wind: i64 = 0i64
     let nc: u64 = starts.len()
     let ci: u64 = 0u64
     while ci < nc {
@@ -97,45 +97,40 @@ fn winding_inside(pts: Vec<Pt>, starts: Vec<u64>, px: f32, py: f32) -> bool {
             let b: Pt = pts.get(nxt) ?? Pt { x: 0.0f32, y: 0.0f32 }
             if a.y <= py {
                 if b.y > py {
-                    if cross_ab(a, b, px, py) > 0.0f32 { mut_wind += 1i64 }
+                    if cross_ab(a, b, px, py) > 0.0f32 { wind = wind + 1i64 }
                 }
             } else {
                 if b.y <= py {
-                    if cross_ab(a, b, px, py) < 0.0f32 { mut_wind -= 1i64 }
+                    if cross_ab(a, b, px, py) < 0.0f32 { wind = wind - 1i64 }
                 }
             }
             j += 1u64
         }
         ci += 1u64
     }
-    mut_wind != 0i64
+    wind != 0i64
 }
 
-
-/// Rasterizes the sink's contours into a coverage mask placed at (origin_x, origin_y).
-fn mask_from_sink(sink: GlyphSink, scale: f32, origin_x: f32, origin_y: f32) -> Mask {
+/// Rasterizes a glyph outline at origin (0, 0) with baseline y = 0.
+/// Mask ox/oy are integer cell offsets to add to the pen position.
+pub fn rasterize_glyph(sink: GlyphSink, scale: f32) -> Mask {
     let n: u64 = sink.pts.len()
-    if n == 0u64 { return Mask { w: 0u64, h: 0u64, cov: [], ox: 0i64, oy: 0i64 } }
-    // transform: y flips (font units are Y-up)
+    if n == 0u64 { return Mask { ox: 0i64, oy: 0i64, w: 0u64, h: 0u64, cov: [], key: 0u64 } }
     let tp: Vec<Pt> = []
-    let x0: f32 = 1.0e9f32
-    let y0: f32 = 1.0e9f32
-    let x1: f32 = -1.0e9f32
-    let y1: f32 = -1.0e9f32
-    let mutx0: f32 = x0
-    let muty0: f32 = y0
-    let mutx1: f32 = x1
-    let muty1: f32 = y1
+    let mutx0: f32 = 1.0e9f32
+    let muty0: f32 = 1.0e9f32
+    let mutx1: f32 = -1.0e9f32
+    let muty1: f32 = -1.0e9f32
     let i: u64 = 0u64
     while i < n {
         let p: Pt = sink.pts.get(i) ?? Pt { x: 0.0f32, y: 0.0f32 }
-        let tx: f32 = origin_x + p.x * scale
-        let ty: f32 = origin_y - p.y * scale
+        let tx: f32 = p.x * scale
+        let ty: f32 = 0.0f32 - p.y * scale
         tp.push(Pt { x: tx, y: ty })
-        mutx0 = minf(mutx0, tx)
-        muty0 = minf(muty0, ty)
-        mutx1 = maxf(mutx1, tx)
-        muty1 = maxf(muty1, ty)
+        if tx < mutx0 { mutx0 = tx }
+        if ty < muty0 { muty0 = ty }
+        if tx > mutx1 { mutx1 = tx }
+        if ty > muty1 { muty1 = ty }
         i += 1u64
     }
     let bx: i64 = mutx0.to_i64() - 1i64
@@ -145,7 +140,7 @@ fn mask_from_sink(sink: GlyphSink, scale: f32, origin_x: f32, origin_y: f32) -> 
     let w: u64 = (ex - bx).to_u64()
     let h: u64 = (ey - by).to_u64()
     if w == 0u64 || h == 0u64 || w > 4096u64 || h > 4096u64 {
-    if n == 0u64 { return Mask { w: 0u64, h: 0u64, cov: [], ox: 0i64, oy: 0i64 } }
+        return Mask { ox: 0i64, oy: 0i64, w: 0u64, h: 0u64, cov: [], key: 0u64 }
     }
     let cov: Vec<u8> = Vec.with_capacity_u8(w * h)
     let y: u64 = 0u64
@@ -169,28 +164,33 @@ fn mask_from_sink(sink: GlyphSink, scale: f32, origin_x: f32, origin_y: f32) -> 
         }
         y += 1u64
     }
-    // store the absolute origin in the mask via a wrapper: return Mask with offsets packed in
-    Mask { w: w, h: h, cov: cov, ox: bx, oy: by }
+    Mask { ox: bx, oy: by, w: w, h: h, cov: cov, key: 0u64 }
+}
+
+fn find_mask(s: Scene, key: u64) -> i64 {
+    let i: u64 = 0u64
+    while i < s.masks.len() {
+        let m: Mask = s.masks.get(i) ?? Mask { ox: 0i64, oy: 0i64, w: 0u64, h: 0u64, cov: [], key: 0u64 }
+        if m.key == key && key != 0u64 { return i.to_i64() }
+        i += 1u64
+    }
+    -1i64
 }
 
 /// Draws `txt` with a TrueType font (`fbytes` = whole .ttf file) at baseline (x, y).
+/// Glyph masks are cached in `s.masks` by (glyph, size) and reused across positions.
 /// Returns the advance width in pixels.
 pub fn draw_text(mut s: Scene, fbytes: [u8], x: f32, baseline: f32, size: f32, txt: str, c: Color) -> f32 {
-    let face_ok: bool = true
     let mut_face: text.font.Face = try {
         text.font.Face.from_bytes(fbytes)?
     } catch {
-        _ => {
-            face_ok = false
-            // unreachable fallback: an empty face is not constructible, so bail out via early return
-            return 0.0f32
-        }
+        _ => return 0.0f32
     }
-    if !face_ok { return 0.0f32 }
     let scratch: text.font.Scratch = text.font.Scratch.new()
     let upm: f32 = text.font.Face.metrics(mut_face).units_per_em.to_f32()
     let scale: f32 = if upm > 0.0f32 { size / upm } else { 0.01f32 }
     let tb: [u8] = txt.clone()
+    let size_key: u64 = size.to_u64()
     let mut_x: f32 = x
     let i: u64 = 0u64
     while i < tb.len() {
@@ -208,87 +208,40 @@ pub fn draw_text(mut s: Scene, fbytes: [u8], x: f32, baseline: f32, size: f32, t
         let gid_opt: Option<text.font.GlyphId> = text.font.Face.glyph_id(mut_face, cp)
         match gid_opt {
             .Some(gid) => {
-                let sink: GlyphSink = sink_new()
-                let ok: bool = try {
-                    text.font.Face.outline_into(mut_face, gid, mut scratch, mut sink)?
-                    true
-                } catch {
-                    _ => false
-                }
-                if ok {
-                    let adv: f32 = text.font.Face.advance_width(mut_face, gid).to_f32() * scale
-                    // rasterize at the pen position
-                    let m: Mask = rasterize_at(sink, scale, mut_x, baseline)
-                    if m.w > 0u64 {
-                        // mask origin = floor of (pen x, baseline - ascent) is recovered by drawing at
-                        // the integer cell we used: store bx, by in the shape
-                        s.masks.push(m)
-                        let mi: u64 = s.masks.len() - 1u64
-                        push_mask(mut s, mi, c)
-                    }
-                    mut_x += adv
+                let adv: f32 = text.font.Face.advance_width(mut_face, gid).to_f32() * scale
+                let key: u64 = cp.to_u64() * 100000u64 + size_key
+                let found: i64 = find_mask(s, key)
+                if found >= 0i64 {
+                    let mi: u64 = found.to_u64()
+                    let m: Mask = s.masks.get(mi) ?? Mask { ox: 0i64, oy: 0i64, w: 0u64, h: 0u64, cov: [], key: 0u64 }
+                    let px0: i64 = mut_x.to_i64() + m.ox
+                    let py0: i64 = baseline.to_i64() + m.oy
+                    push_mask(mut s, px0, py0, mi, c)
                 } else {
-                    mut_x += size * 0.5f32
+                    let sink: GlyphSink = sink_new()
+                    let ok: bool = try {
+                        text.font.Face.outline_into(mut_face, gid, mut scratch, mut sink)?
+                        true
+                    } catch {
+                        _ => false
+                    }
+                    if ok {
+                        let m0: Mask = rasterize_glyph(sink, scale)
+                        if m0.w > 0u64 {
+                            let m: Mask = Mask { ox: m0.ox, oy: m0.oy, w: m0.w, h: m0.h, cov: m0.cov, key: key }
+                            s.masks.push(m)
+                            let mi: u64 = s.masks.len() - 1u64
+                            let px0: i64 = mut_x.to_i64() + m0.ox
+                            let py0: i64 = baseline.to_i64() + m0.oy
+                            push_mask(mut s, px0, py0, mi, c)
+                        }
+                    }
                 }
+                mut_x += adv
             }
             .None => { mut_x += size * 0.5f32 }
         }
         i += adv_bytes
     }
     mut_x - x
-}
-
-fn rasterize_at(sink: GlyphSink, scale: f32, pen_x: f32, baseline: f32) -> Mask {
-    // same as mask_from_sink but records the integer cell origin in the mask id table
-    let n: u64 = sink.pts.len()
-    if n == 0u64 { return Mask { w: 0u64, h: 0u64, cov: [], ox: 0i64, oy: 0i64 } }
-    let tp: Vec<Pt> = []
-    let mutx0: f32 = 1.0e9f32
-    let muty0: f32 = 1.0e9f32
-    let mutx1: f32 = -1.0e9f32
-    let muty1: f32 = -1.0e9f32
-    let i: u64 = 0u64
-    while i < n {
-        let p: Pt = sink.pts.get(i) ?? Pt { x: 0.0f32, y: 0.0f32 }
-        let tx: f32 = pen_x + p.x * scale
-        let ty: f32 = baseline - p.y * scale
-        tp.push(Pt { x: tx, y: ty })
-        mutx0 = minf(mutx0, tx)
-        muty0 = minf(muty0, ty)
-        mutx1 = maxf(mutx1, tx)
-        muty1 = maxf(muty1, ty)
-        i += 1u64
-    }
-    let bx: i64 = mutx0.to_i64() - 1i64
-    let by: i64 = muty0.to_i64() - 1i64
-    let ex: i64 = mutx1.to_i64() + 2i64
-    let ey: i64 = muty1.to_i64() + 2i64
-    let w: u64 = (ex - bx).to_u64()
-    let h: u64 = (ey - by).to_u64()
-    if w == 0u64 || h == 0u64 || w > 4096u64 || h > 4096u64 {
-    if n == 0u64 { return Mask { w: 0u64, h: 0u64, cov: [], ox: 0i64, oy: 0i64 } }
-    }
-    let cov: Vec<u8> = Vec.with_capacity_u8(w * h)
-    let y: u64 = 0u64
-    while y < h {
-        let x: u64 = 0u64
-        while x < w {
-            let hits: u64 = 0u64
-            let sy: u64 = 0u64
-            while sy < 4u64 {
-                let sx: u64 = 0u64
-                while sx < 4u64 {
-                    let px: f32 = bx.to_f32() + x.to_f32() + (sx.to_f32() + 0.5f32) / 4.0f32
-                    let py: f32 = by.to_f32() + y.to_f32() + (sy.to_f32() + 0.5f32) / 4.0f32
-                    if winding_inside(tp.clone(), sink.starts.clone(), px, py) { hits += 1u64 }
-                    sx += 1u64
-                }
-                sy += 1u64
-            }
-            cov.push((hits * 255u64 / 16u64).to_u8())
-            x += 1u64
-        }
-        y += 1u64
-    }
-    Mask { w: w, h: h, cov: cov, ox: bx, oy: by }
 }

@@ -1,0 +1,103 @@
+// tests.blood — unit tests for the bloom rasterizer and immediate-mode widgets (no window, no font file).
+namespace bloom
+
+test "scene renders RGBA8 of the right size and background colour" {
+    let s: Scene = scene(8u64, 6u64)
+    let out: Vec<u8> = render(mut s, col(10u8, 20u8, 30u8))
+    assert out.len() == 8u64 * 6u64 * 4u64
+    assert (out.get(0) ?? 0u8) == 10u8
+    assert (out.get(1) ?? 0u8) == 20u8
+    assert (out.get(2) ?? 0u8) == 30u8
+    assert (out.get(3) ?? 0u8) == 255u8
+}
+
+test "rect covers its interior and blends on the edge" {
+    let s: Scene = scene(10u64, 10u64)
+    rrect(mut s, 2.5f32, 2.5f32, 6.0f32, 6.0f32, 0.0f32, col(255u8, 0u8, 0u8))
+    let out: Vec<u8> = render(mut s, col(0u8, 0u8, 0u8))
+    // centre pixel (5,5) is fully red
+    let i: u64 = (5u64 * 10u64 + 5u64) * 4u64
+    assert (out.get(i) ?? 0u8) == 255u8
+    // outside pixel (0,0) stays black
+    assert (out.get(0) ?? 0u8) == 0u8
+    // edge pixel (2,5): partial coverage
+    let e: u64 = (5u64 * 10u64 + 2u64) * 4u64
+    let er: u8 = out.get(e) ?? 0u8
+    assert er > 0u8 && er < 255u8
+}
+
+test "ui_hit tests the rectangle" {
+    let ui: Ui = ui_new(Vec.with_capacity_u8(0u64))
+    let inside: Ui = Ui { mx: 50.0f32, my: 20.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui.fbytes.clone() }
+    assert ui_hit(inside, 40.0f32, 10.0f32, 20.0f32, 20.0f32)
+    let outside: Ui = Ui { mx: 100.0f32, my: 20.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui.fbytes.clone() }
+    assert !ui_hit(outside, 40.0f32, 10.0f32, 20.0f32, 20.0f32)
+}
+
+test "button reports a click only when the pointer is inside and clicked" {
+    let s: Scene = scene(200u64, 80u64)
+    let ui0: Ui = ui_new(Vec.with_capacity_u8(0u64))
+    let over: Ui = Ui { mx: 50.0f32, my: 20.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let hit: bool = button(mut over, mut s, 1u64, 20.0f32, 10.0f32, 80.0f32, 30.0f32, "OK".clone(), 12.0f32)
+    assert hit
+    let miss: Ui = Ui { mx: 150.0f32, my: 20.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let hit2: bool = button(mut miss, mut s, 1u64, 20.0f32, 10.0f32, 80.0f32, 30.0f32, "OK".clone(), 12.0f32)
+    assert !hit2
+    let quiet: Ui = Ui { mx: 50.0f32, my: 20.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let hit3: bool = button(mut quiet, mut s, 1u64, 20.0f32, 10.0f32, 80.0f32, 30.0f32, "OK".clone(), 12.0f32)
+    assert !hit3
+}
+
+test "toggle flips on click and keeps state otherwise" {
+    let s: Scene = scene(120u64, 60u64)
+    let ui0: Ui = ui_new(Vec.with_capacity_u8(0u64))
+    let over: Ui = Ui { mx: 30.0f32, my: 20.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let v1: bool = toggle(mut over, mut s, 7u64, 10.0f32, 10.0f32, 44.0f32, 24.0f32, false)
+    assert v1
+    let idle: Ui = Ui { mx: 30.0f32, my: 20.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let v2: bool = toggle(mut idle, mut s, 7u64, 10.0f32, 10.0f32, 44.0f32, 24.0f32, true)
+    assert v2
+}
+
+test "slider follows the pointer while dragging" {
+    let s: Scene = scene(260u64, 60u64)
+    let ui0: Ui = ui_new(Vec.with_capacity_u8(0u64))
+    let down: Ui = Ui { mx: 120.0f32, my: 20.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let v: f32 = slider(mut down, mut s, 9u64, 20.0f32, 10.0f32, 200.0f32, 0.2f32)
+    // (120 - 20) / 200 = 0.5
+    assert v > 0.45f32 && v < 0.55f32
+    let drag: Ui = Ui { mx: 400.0f32, my: 20.0f32, down: true, clicked: false, wheel: 0.0f32, hot: 0u64, active: 9u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let v2: f32 = slider(mut drag, mut s, 9u64, 20.0f32, 10.0f32, 200.0f32, 0.2f32)
+    assert v2 == 1.0f32
+}
+
+test "checkbox and list_row respond to clicks" {
+    let s: Scene = scene(300u64, 120u64)
+    let ui0: Ui = ui_new(Vec.with_capacity_u8(0u64))
+    let over: Ui = Ui { mx: 40.0f32, my: 20.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let c: bool = checkbox(mut over, mut s, 11u64, 20.0f32, 12.0f32, "preview".clone(), false, 12.0f32)
+    assert c
+    let over2: Ui = Ui { mx: 60.0f32, my: 80.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let r: bool = list_row(mut over2, mut s, 12u64, 10.0f32, 70.0f32, 200.0f32, 28.0f32, "notes.md".clone(), "3 KB".clone(), false, 13.0f32)
+    assert r
+}
+
+test "scrollbar clamps and skips short content" {
+    let s: Scene = scene(60u64, 100u64)
+    let before: u64 = s.shapes.len()
+    scrollbar(mut s, 50.0f32, 10.0f32, 80.0f32, 80.0f32, 80.0f32, 0.0f32)
+    assert s.shapes.len() == before
+    scrollbar(mut s, 50.0f32, 10.0f32, 80.0f32, 400.0f32, 80.0f32, 999.0f32)
+    assert s.shapes.len() > before
+}
+
+test "rounded rect and circle primitives push shapes with valid bounds" {
+    let s: Scene = scene(80u64, 80u64)
+    rrect(mut s, 10.0f32, 10.0f32, 40.0f32, 20.0f32, 6.0f32, col(200u8, 100u8, 50u8))
+    circle(mut s, 40.0f32, 40.0f32, 15.0f32, col(50u8, 100u8, 200u8))
+    line(mut s, 5.0f32, 60.0f32, 70.0f32, 20.0f32, 2.0f32, col(255u8, 255u8, 255u8))
+    assert s.shapes.len() == 3u64
+    let out: Vec<u8> = render(mut s, col(0u8, 0u8, 0u8))
+    let i: u64 = (40u64 * 80u64 + 40u64) * 4u64
+    assert (out.get(i + 2u64) ?? 0u8) == 200u8
+}

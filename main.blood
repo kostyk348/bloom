@@ -235,11 +235,18 @@ pub fn render(mut s: Scene, bg: Color) -> Vec<u8> {
             let py: f32 = y.to_f32() + 0.5f32
             let c0: Color = bg
             for sh in s.shapes.clone() {
+                let is_round: bool = sh.kind == 3u64 || sh.kind == 4u64
+                let bx0: f32 = if is_round { sh.x0 - sh.r } else if sh.x0 < sh.x1 { sh.x0 } else { sh.x1 }
+                let bx1: f32 = if is_round { sh.x0 + sh.r } else if sh.x0 < sh.x1 { sh.x1 } else { sh.x0 }
+                let by0: f32 = if is_round { sh.y0 - sh.r } else if sh.y0 < sh.y1 { sh.y0 } else { sh.y1 }
+                let by1: f32 = if is_round { sh.y0 + sh.r } else if sh.y0 < sh.y1 { sh.y1 } else { sh.y0 }
+                let pad: f32 = if sh.kind == 6u64 { sh.r + 2.0f32 } else { 2.0f32 }
+                if px < bx0 - pad || px > bx1 + pad || py < by0 - pad || py > by1 + pad { continue }
                 if sh.kind == 9u64 {
                     let mi: u64 = sh.r.to_u64()
-                    let m: Mask = s.masks.get(mi) ?? Mask { w: 0u64, h: 0u64, cov: [], ox: 0i64, oy: 0i64 }
-                    let mx: i64 = px.to_i64() - m.ox
-                    let my: i64 = py.to_i64() - m.oy
+                    let m: Mask = s.masks.get(mi) ?? Mask { ox: 0i64, oy: 0i64, w: 0u64, h: 0u64, cov: [], key: 0u64 }
+                    let mx: i64 = px.to_i64() - sh.x0.to_i64()
+                    let my: i64 = py.to_i64() - sh.y0.to_i64()
                     if mx >= 0i64 && my >= 0i64 && mx.to_u64() < m.w && my.to_u64() < m.h {
                         let mcov: u8 = m.cov.get(my.to_u64() * m.w + mx.to_u64()) ?? 0u8
                         if mcov > 0u8 {
@@ -295,8 +302,10 @@ pub fn save_png(mut s: Scene, bg: Color, path: str) -> u64 needs { std.sys.Stdio
     wr
 }
 
-/// Adds a glyph-mask shape (mask index `mi`) painted with `c`.
-pub fn push_mask(mut s: Scene, mi: u64, c: Color) {
-    let m: Mask = s.masks.get(mi) ?? Mask { w: 0u64, h: 0u64, cov: [], ox: 0i64, oy: 0i64 }
-    s.shapes.push(Shape { kind: 9u64, x0: m.ox.to_f32(), y0: m.oy.to_f32(), x1: m.ox.to_f32() + m.w.to_f32(), y1: m.oy.to_f32() + m.h.to_f32(), r: mi.to_f32(), c: c.clone(), c2: c.clone() })
+/// Adds a glyph-mask shape: mask `mi` drawn at integer cell (x0, y0), painted with `c`.
+pub fn push_mask(mut s: Scene, x0: i64, y0: i64, mi: u64, c: Color) {
+    let m: Mask = s.masks.get(mi) ?? Mask { ox: 0i64, oy: 0i64, w: 0u64, h: 0u64, cov: [], key: 0u64 }
+    let fx: f32 = x0.to_f32()
+    let fy: f32 = y0.to_f32()
+    s.shapes.push(Shape { kind: 9u64, x0: fx, y0: fy, x1: fx + m.w.to_f32(), y1: fy + m.h.to_f32(), r: mi.to_f32(), c: c.clone(), c2: c.clone() })
 }

@@ -104,6 +104,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let s: Scene = build(fb.clone())
         let n: u64 = save_png(mut s, col(10u8, 12u8, 15u8), "demo.png")
         std.sys.Stdio.eprintln("bloom demo: demo.png (${n} bytes)")
+        let nu: u64 = ui_demo_main(fb.clone(), "widgets.png".clone())
+        std.sys.Stdio.eprintln("bloom ui: widgets.png (${nu} bytes)")
         0u8
     }
 }

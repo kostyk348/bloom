@@ -67,3 +67,33 @@ title, subtitle, CPU/MEM/NET labels, `LOAD · LAST 24H`, gauge `73%`, footer.
 
 **Boundaries:** ASCII + Latin/Greek/Cyrillic BMP only (no 4-byte emoji), no kerning, no word wrap,
 no hinting — coverage is geometric (4x4 supersample), text is slow-ish (~2 s for 86 glyphs in the demo).
+
+## Widgets & layout (v0.3.0)
+
+`widgets.blood` — immediate-mode widgets driven by one `Ui` state (`mx/my/down/clicked/wheel`,
+`hot/active/focus` ids, font bytes):
+
+| widget | returns |
+|---|---|
+| `ui_hit(ui,x,y,w,h)` | bool |
+| `button(ui, s, id, x,y,w,h, label, size)` | clicked |
+| `ghost_button(...)` | clicked |
+| `toggle(ui, s, id, x,y,w,h, value)` | new bool |
+| `slider(ui, s, id, x,y,w, value)` | new 0..1 (drag while down) |
+| `checkbox(ui, s, id, x,y, label, value, size)` | new bool |
+| `list_row(ui, s, id, x,y,w,h, label, sub, selected, size)` | clicked |
+| `panel(s, fbytes, x,y,w,h, title, size)` | content y |
+| `scrollbar(s, x,y,h, total, view, offset)` | — |
+
+Helpers: `text_width(fbytes, size, txt)`, `draw_text_top(s, fbytes, x, y, size, txt, c)`.
+
+Performance: glyph masks are cached in `s.masks` by `(codepoint, size)` and reused across
+positions; the renderer culls shapes by bbox (7× faster on the demo, 0.39 s for 900×560).
+`rect` (kind 0) is a hard-edged fill; `rrect`/`circle`/`rstroke` are SDF-antialiased.
+
+`ui_demo.blood` renders `widgets.png` — a file-manager-like screen (PLACES sidebar, FILES list with
+selection + hover, scrollbar, buttons, toggle, checkbox, slider). `blood test` covers hit-testing,
+button click, toggle, slider drag, checkbox, list_row, scrollbar and the rasterizer (9 tests).
+
+**Boundaries:** no keyboard focus traversal, no text input field, no drag-and-drop, no scrolling
+clipping (content must fit the panel), single font per Ui, no HiDPI scaling.

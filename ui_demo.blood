@@ -1,0 +1,64 @@
+// ui_demo.blood — a headless frame that exercises every bloom widget (a file-manager-like screen).
+namespace bloom
+
+/// Builds a 900x560 "file manager" frame with a fixed Ui state (hover on row 3, row 2 selected).
+pub fn build_ui(fbytes: Vec<u8>) -> Scene {
+    let fb: [u8] = fbytes.view_of()
+    let s: Scene = scene(900u64, 560u64)
+    let bg: Color = col(10u8, 12u8, 15u8)
+    let bone: Color = col(226u8, 221u8, 210u8)
+    let dim: Color = col(140u8, 152u8, 164u8)
+    let amber: Color = col(255u8, 138u8, 31u8)
+    rect(mut s, 0.0f32, 0.0f32, 900.0f32, 560.0f32, bg)
+
+    // top bar
+    rrect(mut s, 0.0f32, 0.0f32, 900.0f32, 44.0f32, 0.0f32, col(16u8, 21u8, 27u8))
+    rect(mut s, 0.0f32, 43.0f32, 900.0f32, 1.0f32, col(34u8, 44u8, 54u8))
+    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 12.0f32, 15.0f32, "bloom fm · /home/lain".clone(), bone)
+    let _ = draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "12 items · 2 selected".clone(), dim)
+
+    // sidebar
+    panel(mut s, fb.clone(), 12.0f32, 56.0f32, 190.0f32, 420.0f32, "PLACES".clone(), 11.0f32)
+    let ui: Ui = ui_new(fbytes.clone())
+    ui.mx = 400.0f32
+    ui.my = 250.0f32
+    ui.clicked = false
+    let places: Vec<str> = ["Home".clone(), "Documents".clone(), "Downloads".clone(), "Pictures".clone(), "Music".clone(), "Trash".clone()]
+    let pi: u64 = 0u64
+    while pi < places.len() {
+        let _ = list_row(mut ui, mut s, 100u64 + pi, 20.0f32, 112.0f32 + pi.to_f32() * 34.0f32, 174.0f32, 30.0f32, places.get(pi) ?? "", "".clone(), pi == 1u64, 13.0f32)
+        pi += 1u64
+    }
+
+    // file list panel
+    let top: f32 = panel(mut s, fb.clone(), 214.0f32, 56.0f32, 674.0f32, 420.0f32, "FILES · name".clone(), 11.0f32)
+    let names: Vec<str> = ["..".clone(), "archive".clone(), "projects".clone(), "screenshot.png".clone(), "notes.md".clone(), "budget.csv".clone(), "main.blood".clone()]
+    let sizes: Vec<str> = ["".clone(), "dir".clone(), "dir".clone(), "412 KB".clone(), "3 KB".clone(), "18 KB".clone(), "9 KB".clone()]
+    let fi: u64 = 0u64
+    while fi < names.len() {
+        let ry: f32 = top + fi.to_f32() * 36.0f32
+        let _ = list_row(mut ui, mut s, 200u64 + fi, 226.0f32, ry, 636.0f32, 32.0f32, names.get(fi) ?? "", sizes.get(fi) ?? "", fi == 3u64, 13.0f32)
+        fi += 1u64
+    }
+    scrollbar(mut s, 884.0f32, top, 340.0f32, 560.0f32, 340.0f32, 40.0f32)
+
+    // status / controls row
+    let y: f32 = 492.0f32
+    let _ = button(mut ui, mut s, 1u64, 18.0f32, y, 96.0f32, 32.0f32, "Copy".clone(), 13.0f32)
+    let _ = button(mut ui, mut s, 2u64, 122.0f32, y, 96.0f32, 32.0f32, "Move".clone(), 13.0f32)
+    let _ = ghost_button(mut ui, mut s, 3u64, 226.0f32, y, 96.0f32, 32.0f32, "Delete".clone(), 13.0f32)
+    let _ = toggle(mut ui, mut s, 4u64, 340.0f32, y, 52.0f32, 26.0f32, true)
+    let _ = draw_text_top(mut s, fb.clone(), 400.0f32, y + 4.0f32, 12.0f32, "hidden".clone(), dim)
+    let _ = checkbox(mut ui, mut s, 5u64, 480.0f32, y + 5.0f32, "preview".clone(), true, 13.0f32)
+    let _ = slider(mut ui, mut s, 6u64, 660.0f32, y + 2.0f32, 180.0f32, 0.62f32)
+
+    // hover state is on row 3 (screenshot.png) -> draw a hover highlight already handled by list_row via ui.mx/my
+    let _ = amber
+    s
+}
+
+pub fn ui_demo_main(fbytes: Vec<u8>, path: str) -> u64 needs { std.sys.Stdio, std.sys.Fs } {
+    let s: Scene = build_ui(fbytes.clone())
+    let n: u64 = save_png(mut s, col(10u8, 12u8, 15u8), path)
+    n
+}
