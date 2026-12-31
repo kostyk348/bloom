@@ -1,0 +1,194 @@
+// fm.blood — real filesystem listing for the bloom file manager slice:
+// std.sys.Fs.list + lstat → Entry (name, kind, size, hidden) → sorted → rendered with widgets.
+namespace bloom
+
+pub struct Entry {
+    name: str
+    is_dir: bool
+    is_link: bool
+    hidden: bool
+    size: u64
+}
+
+/// Reads one directory: names from `Fs.list`, size/kind from `lstat` (symlinks are not followed).
+pub fn list_dir(path: str) -> Vec<Entry> needs { std.sys.Fs, std.sys.Stdio } {
+    let out: Vec<Entry> = []
+    let names: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(path.clone())?
+    } catch {
+        _ => {
+            std.sys.Stdio.eprintln("bloom fm: cannot list ${path}")
+            return out
+        }
+    }
+    let i: u64 = 0u64
+    while i < names.len() {
+        let de: std.sys.DirEntry = names.get(i) ?? std.sys.DirEntry { name: "".clone(), kind: std.sys.FileKind.File, hidden: false }
+        let full: str = if path == "/".clone() { "/${de.name}" } else { "${path}/${de.name}" }
+        let is_dir: bool = match de.kind { std.sys.FileKind.Dir => true, _ => false }
+        let is_link: bool = match de.kind { std.sys.FileKind.Symlink => true, _ => false }
+        let size: u64 = 0u64
+        let ok_stat: bool = try {
+            let st: std.sys.Stat = std.sys.Fs.lstat(full.clone())?
+            size = st.len
+            true
+        } catch {
+            _ => false
+        }
+        let _ = ok_stat
+        out.push(Entry { name: de.name, is_dir: is_dir, is_link: is_link, hidden: de.hidden, size: size })
+        i += 1u64
+    }
+    sort_entries(mut out)
+    out
+}
+
+/// Dirs first, then case-insensitive-ish name order (ASCII compare).
+pub fn sort_entries(mut v: Vec<Entry>) {
+    let n: u64 = v.len()
+    let i: u64 = 0u64
+    while i < n {
+        let j: u64 = 0u64
+        while j + 1u64 < n - i {
+            let a: Entry = v.get(j) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+            let b: Entry = v.get(j + 1u64) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+            if entry_less(b.clone(), a.clone()) {
+                let _ = try { v.set(j, b)? } catch { _ => () }
+                let _ = try { v.set(j + 1u64, a)? } catch { _ => () }
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+}
+
+fn entry_less(a: Entry, b: Entry) -> bool {
+    if a.is_dir && !b.is_dir { return true }
+    if !a.is_dir && b.is_dir { return false }
+    a.name.clone().cmp(b.name.clone()) == std.Ordering.Less
+}
+
+/// Human size: "412 KB", "1.2 MB", "dir", "link".
+pub fn fmt_size(e: Entry) -> str {
+    if e.is_dir { return "dir".clone() }
+    if e.is_link { return "link".clone() }
+    if e.size < 1024u64 { return "${e.size} B" }
+    if e.size < 1024u64 * 1024u64 {
+        let kb: u64 = e.size / 1024u64
+        return "${kb} KB"
+    }
+    if e.size < 1024u64 * 1024u64 * 1024u64 {
+        let mb10: u64 = e.size * 10u64 / (1024u64 * 1024u64)
+        let whole: u64 = mb10 / 10u64
+        let frac: u64 = mb10 % 10u64
+        return "${whole}.${frac} MB"
+    }
+    let gb: u64 = e.size / (1024u64 * 1024u64 * 1024u64)
+    "${gb} GB"
+}
+
+/// Builds a real 900x560 file-manager frame for `path` (dir listing, selection, scroll, status).
+pub fn build_fm(fbytes: Vec<u8>, path: str, selected: u64, offset: f32, filter: str) -> Scene needs { std.sys.Fs, std.sys.Stdio } {
+    let fb: [u8] = fbytes.view_of()
+    let s: Scene = scene(900u64, 560u64)
+    let bone: Color = col(226u8, 221u8, 210u8)
+    let dim: Color = col(140u8, 152u8, 164u8)
+    rect(mut s, 0.0f32, 0.0f32, 900.0f32, 560.0f32, col(10u8, 12u8, 15u8))
+    rrect(mut s, 0.0f32, 0.0f32, 900.0f32, 44.0f32, 0.0f32, col(16u8, 21u8, 27u8))
+    rect(mut s, 0.0f32, 43.0f32, 900.0f32, 1.0f32, col(34u8, 44u8, 54u8))
+    let ui: Ui = ui_new(fbytes.clone())
+    ui.mx = -1000.0f32
+    ui.my = -1000.0f32
+    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 12.0f32, 15.0f32, "bloom fm · ${base_name(path.clone())}".clone(), bone)
+
+    let all: Vec<Entry> = list_dir(path.clone())
+    // filter (substring, case-insensitive ASCII)
+    let shown: Vec<Entry> = []
+    let fi: u64 = 0u64
+    while fi < all.len() {
+        let e: Entry = all.get(fi) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+        if filter.len() == 0u64 || contains_ci(e.name.clone(), filter.clone()) { shown.push(e) }
+        fi += 1u64
+    }
+    let _ = draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "${shown.len()} of ${all.len()} items".clone(), dim)
+
+    // search field with the current filter
+    let caret0: u64 = filter.len()
+    let _res: InputRes = text_input(mut ui, mut s, 9u64, 330.0f32, 8.0f32, 280.0f32, 28.0f32, filter.clone(), mut caret0, 12.0f32)
+    let _ = draw_text_top(mut s, fb.clone(), 292.0f32, 14.0f32, 12.0f32, "find:".clone(), dim)
+
+    // list panel
+    let top: f32 = panel(mut s, fb.clone(), 12.0f32, 56.0f32, 876.0f32, 420.0f32, "FILES · ${path}".clone(), 11.0f32)
+    let view_h: f32 = 350.0f32
+    let row_h: f32 = 30.0f32
+    let content_h: f32 = shown.len().to_f32() * row_h
+    let off: f32 = wheel_scroll(ui, offset, content_h, view_h)
+    push_clip(mut s, 22.0f32, top, 850.0f32, view_h)
+    let ri: u64 = 0u64
+    while ri < shown.len() {
+        let e: Entry = shown.get(ri) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+        let ry: f32 = top + ri.to_f32() * row_h - off
+        let label: str = if e.is_dir { "${e.name}/" } else { e.name.clone() }
+
+        let _ = list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, 852.0f32, 26.0f32, label, fmt_size(e.clone()), ri == selected, 13.0f32)
+        ri += 1u64
+    }
+    pop_clip(mut s)
+    scrollbar(mut s, 878.0f32, top, view_h, content_h, view_h, off)
+
+    // status bar
+    let sel_name: str = if selected < shown.len() { (shown.get(selected) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }).name } else { "".clone() }
+    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${shown.len()} entries · selected: ${sel_name}".clone(), dim)
+    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 516.0f32, 11.0f32, "bloom fm 0.5.0 · real directory listing via std.sys.Fs.list + lstat".clone(), dim)
+    s
+}
+
+fn lower_byte(b: u8) -> u8 {
+    if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+}
+
+/// ASCII case-insensitive substring test.
+pub fn contains_ci(hay: str, needle: str) -> bool {
+    let h: [u8] = hay.clone()
+    let n: [u8] = needle.clone()
+    if n.len() == 0u64 { return true }
+    if n.len() > h.len() { return false }
+    let i: u64 = 0u64
+    while i + n.len() <= h.len() {
+        let ok: bool = true
+        let j: u64 = 0u64
+        let good: bool = true
+        while j < n.len() && good {
+            if lower_byte(h[i + j]) != lower_byte(n[j]) { good = false }
+            j += 1u64
+        }
+        if good { ok = true; return true }
+        let _ = ok
+        i += 1u64
+    }
+    false
+}
+
+pub fn fm_main(fbytes: Vec<u8>, path: str, out_path: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
+    let s: Scene = build_fm(fbytes.clone(), path, 0u64, 0.0f32, "".clone())
+    save_png(mut s, col(10u8, 12u8, 15u8), out_path)
+}
+
+/// Last path component (for the window title).
+pub fn base_name(path: str) -> str {
+    let b: [u8] = path.clone()
+    let n: u64 = b.len()
+    if n == 0u64 { return "/".clone() }
+    let end: u64 = if b[n - 1u64] == 47u8 { n - 1u64 } else { n }
+    let i: u64 = end
+    while i > 0u64 {
+        if b[i - 1u64] == 47u8 {
+            let out: Vec<u8> = []
+            let k: u64 = i
+            while k < end { out.push(b[k]); k += 1u64 }
+            return out.to_str() ?? "".clone()
+        }
+        i -= 1u64
+    }
+    path.clone()
+}

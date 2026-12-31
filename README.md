@@ -138,3 +138,25 @@ Three subagent audits, 2 011 lines total, in `docs/research/`:
   (zip/tar/tar.zst), preview (magic + LRU + disk cache), search (memchr/glob/regex chunks),
   rename templates, duplicate funnel (size → partial xxh64 → full xxh64 → byte compare),
   vi modes + themes, FakeFs/FakeClock/golden PNG tests, P0/P1/P2 + 15 risks.
+
+## Real filesystem slice (v0.5.0)
+
+`fm.blood` — first vertical slice of the File Manager on real data:
+
+- `list_dir(path) -> Vec<Entry>` via `std.sys.Fs.list` + `lstat` per entry (`name`, `is_dir`, `is_link`,
+  `hidden`, `size`), `sort_entries` (dirs first, then name), `fmt_size` ("dir" / "512 B" / "5 KB" / "1.2 MB"),
+  `contains_ci` (ASCII case-insensitive filter), `base_name`.
+- `build_fm(fbytes, path, selected, offset, filter) -> Scene` — 900×560 frame: title with the directory
+  basename, `find:` field showing the filter, `N of M items`, panel with the real listing (clipped,
+  scrollable, selected row), scrollbar, status lines.
+- `fm.png` in this repo is that frame rendered from the bloom repository itself (19 entries).
+
+Bug found by this slice: `pop_clip` restored the four clip floats in reverse order, so after the first
+`text_input` the scene clip became `(0,0,height,width)` and every later panel was cut at x = 560 —
+that is why the earlier widget frame looked like the panel ended two thirds across. Fixed and covered
+by a regression test (`pop_clip restores the previous scissor`).
+
+`blood test` — 16 tests (adds pop_clip regression, fmt_size/contains_ci/sort_entries, base_name).
+
+**Boundaries:** read-only listing (no navigation, no copy/move/delete, no preview pane yet), one
+directory per frame, no keyboard loop — a window event loop over `pkg/ui` is the next slice.

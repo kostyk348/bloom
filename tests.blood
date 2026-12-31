@@ -173,3 +173,36 @@ test "wheel_scroll clamps and ui_end_frame clears edges" {
     ui_end_frame(mut ui)
     assert ui.wheel == 0.0f32
 }
+
+test "pop_clip restores the previous scissor (regression: cx1 must not become the height)" {
+    let s: Scene = scene(200u64, 100u64)
+    push_clip(mut s, 10.0f32, 10.0f32, 40.0f32, 40.0f32)
+    pop_clip(mut s)
+    assert s.cx0 == 0.0f32 && s.cy0 == 0.0f32 && s.cx1 == 200.0f32 && s.cy1 == 100.0f32
+    rect(mut s, 0.0f32, 0.0f32, 200.0f32, 100.0f32, col(255u8, 0u8, 0u8))
+    let out: Vec<u8> = render(mut s, col(0u8, 0u8, 0u8))
+    let far: u64 = (50u64 * 200u64 + 190u64) * 4u64
+    assert (out.get(far) ?? 0u8) == 255u8
+}
+
+test "fm: fmt_size, contains_ci and sort_entries" {
+    let d: Entry = Entry { name: "dir".clone(), is_dir: true, is_link: false, hidden: false, size: 0u64 }
+    assert fmt_size(d) == "dir"
+    let f1: Entry = Entry { name: "a".clone(), is_dir: false, is_link: false, hidden: false, size: 512u64 }
+    assert fmt_size(f1) == "512 B"
+    let f2: Entry = Entry { name: "b".clone(), is_dir: false, is_link: false, hidden: false, size: 5120u64 }
+    assert fmt_size(f2) == "5 KB"
+    assert contains_ci("Screenshot.PNG".clone(), "screenshot".clone())
+    assert !contains_ci("notes.md".clone(), "png".clone())
+    let v: Vec<Entry> = [Entry { name: "zeta".clone(), is_dir: false, is_link: false, hidden: false, size: 1u64 }, Entry { name: "alpha".clone(), is_dir: true, is_link: false, hidden: false, size: 0u64 }, Entry { name: "beta".clone(), is_dir: false, is_link: false, hidden: false, size: 2u64 }]
+    sort_entries(mut v)
+    assert (v.get(0) ?? f1.clone()).name == "alpha"
+    assert (v.get(1) ?? f1.clone()).name == "beta"
+    assert (v.get(2) ?? f1.clone()).name == "zeta"
+}
+
+test "fm: base_name strips trailing slashes" {
+    assert base_name("/home/lain/bloom".clone()) == "bloom"
+    assert base_name("/home/lain/bloom/".clone()) == "bloom"
+    assert base_name("/".clone()) == "/".clone()
+}

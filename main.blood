@@ -66,15 +66,15 @@ pub fn push_clip(mut s: Scene, x: f32, y: f32, w: f32, h: f32) {
 pub fn pop_clip(mut s: Scene) {
     let n: u64 = s.clip_stack.len()
     if n < 4u64 { return }
-    let a1: f32 = s.clip_stack.get(n - 1u64) ?? 0.0f32
-    let a2: f32 = s.clip_stack.get(n - 2u64) ?? 0.0f32
-    let a3: f32 = s.clip_stack.get(n - 3u64) ?? 0.0f32
-    let a4: f32 = s.clip_stack.get(n - 4u64) ?? 0.0f32
+    let a1: f32 = s.clip_stack.get(n - 4u64) ?? 0.0f32
+    let a2: f32 = s.clip_stack.get(n - 3u64) ?? 0.0f32
+    let a3: f32 = s.clip_stack.get(n - 2u64) ?? 0.0f32
+    let a4: f32 = s.clip_stack.get(n - 1u64) ?? 0.0f32
     s.clip_stack.truncate(n - 4u64)
-    s.cx1 = a1
-    s.cy1 = a2
-    s.cx0 = a3
-    s.cy0 = a4
+    s.cx0 = a1
+    s.cy0 = a2
+    s.cx1 = a3
+    s.cy1 = a4
 }
 
 fn push(mut s: Scene, k: u64, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, c: Color, c2: Color) {
