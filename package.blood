@@ -1,6 +1,6 @@
 Package {
     name: "bloom"
-    version: "0.6.0"
+    version: "0.7.0"
     entry: "bloom.main"
     ffi: Ffi {}
     deps: [

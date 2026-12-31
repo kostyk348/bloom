@@ -1,0 +1,153 @@
+// bfm.blood — terminal host for the bloom file manager: raw TTY + ANSI frames over FmState.
+// Keys are read from fd 0 and mapped to fm_key codes; the screen is redrawn after each key.
+namespace bloom
+
+fn tui_write(bytes: Vec<u8>) needs { std.os.Libc } {
+    let b: [u8] = bytes.to_str() ?? ""
+    try { let _ = std.os.Libc.write(1i32, b)? } catch { _ => () }
+}
+
+fn tui_read_byte() -> i64 needs { std.os.Libc } {
+    let buf: [u8; 1] = [0u8; 1]
+    let rc: i64 = try { std.os.Libc.read(0i32, mut buf)? } catch { _ => -1i64 }
+    if rc <= 0i64 { return -1i64 }
+    buf[0].to_i64()
+}
+
+/// Reads one key: ANSI arrows become K_UP/K_DOWN/K_LEFT/K_RIGHT, otherwise the byte itself.
+pub fn tui_read_key(mut pending: i64) -> i64 needs { std.os.Libc } {
+    if pending >= 0i64 { let k: i64 = pending; pending = -1i64; return k }
+    let c: i64 = tui_read_byte()
+    if c < 0i64 { return -1i64 }
+    if c == 27i64 {
+        let a: i64 = tui_read_byte()
+        if a == 91i64 {
+            let b: i64 = tui_read_byte()
+            if b == 65i64 { return K_UP }
+            if b == 66i64 { return K_DOWN }
+            if b == 67i64 { return K_RIGHT }
+            if b == 68i64 { return K_LEFT }
+            return 0i64
+        }
+        if a < 0i64 { return 27i64 }
+        pending = a
+        return 27i64
+        return 0i64
+    }
+    c
+}
+
+fn tui_clip(s: str, max: u64) -> str {
+    let b: [u8] = s.clone()
+    if b.len() <= max { return s.clone() }
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < max { out.push(b[i]); i += 1u64 }
+    out.to_str() ?? ""
+}
+
+/// Pads `s` with spaces to `w` bytes so reverse-video rows span the whole line.
+fn tui_pad(s: str, w: u64) -> str {
+    let b: [u8] = s.clone()
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < b.len() && i < w { out.push(b[i]); i += 1u64 }
+    while i < w { out.push(32u8); i += 1u64 }
+    out.to_str() ?? ""
+}
+
+/// Renders the whole screen for `st` and writes it to the terminal.
+pub fn tui_render(st: FmState, cols: u64, rows: u64) needs { std.os.Libc } {
+    let out: Vec<u8> = []
+    let line: str = "bloom fm  ${st.dir}   [${st.shown.len()}/${st.all.len()}]  find:${st.filter}"
+    out.push(27u8); out.push(91u8); out.push(72u8); out.push(27u8); out.push(91u8); out.push(50u8); out.push(74u8)
+    out.push(27u8); out.push(91u8); out.push(49u8); out.push(59u8); out.push(51u8); out.push(53u8); out.push(109u8)
+    let head: str = tui_pad(tui_clip(line.clone(), cols), cols)
+    let hb: [u8] = head.clone()
+    let hi: u64 = 0u64
+    while hi < hb.len() { out.push(hb[hi]); hi += 1u64 }
+    out.push(27u8); out.push(91u8); out.push(48u8); out.push(109u8); out.push(10u8)
+    let visible: u64 = if rows > 3u64 { rows - 3u64 } else { 1u64 }
+    let first: u64 = if st.sel >= visible { st.sel - visible + 1u64 } else { 0u64 }
+    let i: u64 = first
+    while i < st.shown.len() && i < first + visible {
+        let e: Entry = st.shown.get(i) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+        let name: str = if e.is_dir { "${e.name}/" } else { e.name.clone() }
+        let sz: str = fmt_size(e.clone())
+        let body_w: u64 = if cols > sz.len() + 2u64 { cols - sz.len() - 2u64 } else { 10u64 }
+        let row: str = "${tui_pad(tui_clip(name.clone(), body_w - 2u64), body_w)} ${sz}"
+        if i == st.sel { out.push(27u8); out.push(91u8); out.push(55u8); out.push(109u8) }
+        let rb: [u8] = row.clone()
+        let ri: u64 = 0u64
+        while ri < rb.len() { out.push(rb[ri]); ri += 1u64 }
+        if i == st.sel { out.push(27u8); out.push(91u8); out.push(48u8); out.push(109u8) }
+        out.push(10u8)
+        i += 1u64
+    }
+    let filled: u64 = i - first
+    let blank: u64 = if visible > filled { visible - filled } else { 0u64 }
+    let bi: u64 = 0u64
+    while bi < blank { out.push(10u8); bi += 1u64 }
+    let sel_name: str = match fm_selected(st) { .Some(e) => e.name, .None => "—".clone() }
+    let foot1: str = " ${st.shown.len()} entries · selected: ${sel_name} · sort: ${sort_label(st.sort_size)} · hidden: ${hidden_label(st.show_hidden)}"
+    let foot2: str = if st.status.len() > 0u64 { " ${st.status}" } else { " ↑↓ move · Enter open · Backspace up · / filter · h hidden · s sort · r refresh · q quit".clone() }
+    let f1: str = tui_pad(tui_clip(foot1.clone(), cols), cols)
+    let f2: str = tui_pad(tui_clip(foot2.clone(), cols), cols)
+    out.push(27u8); out.push(91u8); out.push(55u8); out.push(109u8)
+    let f1b: [u8] = f1.clone()
+    let fi: u64 = 0u64
+    while fi < f1b.len() { out.push(f1b[fi]); fi += 1u64 }
+    out.push(27u8); out.push(91u8); out.push(48u8); out.push(109u8); out.push(10u8)
+    let f2b: [u8] = f2.clone()
+    let fj: u64 = 0u64
+    while fj < f2b.len() { out.push(f2b[fj]); fj += 1u64 }
+    tui_write(out)
+}
+
+/// Interactive loop: returns the exit code (0 on 'q' or EOF).
+pub fn tui_run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, std.sys.Tty } {
+    let st: FmState = fm_open(dir.clone())
+    let fd0: std.os.Fd = std.os.from_raw(0i32)
+    let mode: std.sys.TtyMode = std.sys.TtyMode { words: [0u64; 9] }
+    let raw_ok: bool = try {
+        mode = std.sys.Tty.raw_mode(fd0)?
+        true
+    } catch {
+        _ => false
+    }
+    let cols: u64 = 100u64
+    let rows: u64 = 30u64
+    let mut_cols: u64 = cols
+    let mut_rows: u64 = rows
+    let ws_ok: bool = try {
+        let ws: std.sys.Winsize = std.sys.Tty.winsize(fd0)?
+        if ws.cols > 40u16 { mut_cols = ws.cols.to_u64() }
+        if ws.rows > 6u16 { mut_rows = ws.rows.to_u64() }
+        true
+    } catch {
+        _ => false
+    }
+    let _ = raw_ok
+    let _ = ws_ok
+    let pending: i64 = -1i64
+    let running: bool = true
+    while running {
+        tui_render(st.clone(), mut_cols, mut_rows)
+        let k: i64 = tui_read_key(mut pending)
+        if k < 0i64 { running = false }
+        else if k == 113i64 { running = false }
+        else if k == 3i64 { running = false }
+        else {
+            let _ = fm_key(mut st, k)
+        }
+    }
+    try { let _ = std.sys.Tty.restore(fd0, mode)? } catch { _ => () }
+    let _ = std.os.into_raw(move fd0)
+    let bye: str = "\x1b[0m\x1b[2J\x1b[H".clone()
+    tui_write(str_to_bytes(bye))
+    0u8
+}
+
+fn str_to_bytes(s: str) -> Vec<u8> {
+    std.bytes.of_str(s)
+}

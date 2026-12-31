@@ -99,6 +99,11 @@ pub fn build(fbytes: [u8]) -> bloom.Scene needs { std.sys.Stdio } {
 
 pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc } {
+        let args: Vec<str> = std.os.args()
+        if args.len() > 0u64 && (args.get(0) ?? "") == "fm".clone() {
+            let dir: str = if args.len() > 1u64 { args.get(1) ?? "." } else { ".".clone() }
+            return tui_run(dir.clone())
+        }
         let fpath: str = "/usr/share/fonts/TTF/DejaVuSans.ttf".clone()
         let fb: Vec<u8> = std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(fpath.clone(), 8u64 * 1024u64 * 1024u64)?)
         let s: Scene = build(fb.clone())

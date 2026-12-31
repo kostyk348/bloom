@@ -185,3 +185,25 @@ Scripted session verified on the real repository: `9 of 20 items` after `/bl` (o
 **Boundaries:** no file operations yet (copy/move/delete/trash/undo), no preview pane, no clipboard,
 no window — keys arrive from a host loop that is the next slice (`pkg/ui` `ui.app.run` + `v.canvas`
 pumping bloom frames, or a terminal host).
+
+## Terminal host: `bfm` (v0.7.0)
+
+`bfm.blood` — a real interactive host for the FM state machine (raw TTY, ANSI frames):
+
+```sh
+./target/bloom fm /some/dir     # or: bfm /some/dir
+```
+
+- raw mode via `std.sys.Tty.raw_mode` + `winsize`, keys from fd 0 through `std.os.Libc.read`;
+- ANSI arrows → `K_UP/K_DOWN/K_LEFT/K_RIGHT`, Esc handled with a one-key push-back (`pending`) so
+  `Esc` clears the filter and the following key is not swallowed;
+- full-screen redraw per key: header (`bloom fm  <dir>  [shown/total]  find:<filter>`), reverse-video
+  selected row, right-aligned sizes, two footer lines (selection/sort/hidden + status/hints);
+- `q` or Ctrl-C quits and restores the terminal.
+
+`scripts/smoke_fm.sh` drives it through a pty (`↓`, `/bl`, `Esc`, `q`) and asserts the header shows
+`find:bl`, rows contain `*.blood`, the status line and the hint are present → `SMOKE_FM OK`.
+`blood test` — 18 tests (adds `tui_clip`/`tui_pad`).
+
+**Boundaries:** this host is text-mode (the raster `fm_frame` is still used for PNG proof / the future
+graphical window); no file operations yet, no preview pane, single selection, no mouse.

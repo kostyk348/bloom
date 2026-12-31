@@ -242,3 +242,10 @@ test "fm state: navigation, filter, sort, open dir and parent" {
         assert parent_of("/a".clone()) == "/".clone()
     }
 }
+
+test "tui helpers: clip and pad" {
+    assert tui_clip("abcdef".clone(), 3u64) == "abc"
+    assert tui_clip("ab".clone(), 5u64) == "ab"
+    assert tui_pad("ab".clone(), 5u64) == "ab   "
+    assert tui_pad("abcdef".clone(), 4u64) == "abcd"
+}
