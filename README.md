@@ -160,3 +160,28 @@ by a regression test (`pop_clip restores the previous scissor`).
 
 **Boundaries:** read-only listing (no navigation, no copy/move/delete, no preview pane yet), one
 directory per frame, no keyboard loop — a window event loop over `pkg/ui` is the next slice.
+
+## Interactive state machine (v0.6.0)
+
+`fm_state.blood` — the FM logic the window host will drive, fully headless-testable:
+
+- `FmState { dir, all, shown, sel, offset, filter, filtering, show_hidden, sort_size, status }`
+- `fm_open(path)`, `fm_refresh(st)`, `fm_selected(st)`, `parent_of(path)`
+- `fm_key(st, k) -> bool` — keys as i64 codes (`K_UP/K_DOWN/K_LEFT/K_RIGHT` = 1000..1003, Enter 13,
+  Backspace 127, Esc 27, else ASCII):
+  `↑/↓` move · `Enter`/`→` open dir (or show file info) · `Backspace`/`←` parent ·
+  `/` start filter (type to narrow, Enter keeps, Esc clears) · `h` hidden · `s` sort by size ·
+  `r` refresh · `g`/`G` top/bottom.
+- `fm_frame(st, fbytes) -> Scene` — 900×560 frame from the state (title, filter field, counter,
+  clipped list with selection, scrollbar, two status lines).
+- `fm_session(dir, fbytes)` — scripted smoke session: `↓↓`, `/bl`, `Esc /docs Enter Enter` →
+  writes `fm-nav.png`, `fm-filter.png`, `fm-open.png`.
+
+Scripted session verified on the real repository: `9 of 20 items` after `/bl` (only `*.blood`), and
+`opened docs` → listing `research/ demo.png fm.png widgets.png`.
+
+`blood test` — 17 tests (adds the whole key/navigation/filter/sort/open/parent flow against the repo).
+
+**Boundaries:** no file operations yet (copy/move/delete/trash/undo), no preview pane, no clipboard,
+no window — keys arrive from a host loop that is the next slice (`pkg/ui` `ui.app.run` + `v.canvas`
+pumping bloom frames, or a terminal host).

@@ -1,0 +1,243 @@
+// fm_state.blood — interactive state machine for the bloom file manager:
+// navigation (up/down/enter/back), incremental filter, hidden toggle, sort toggle,
+// refresh, status messages. Keys are plain i64 codes (arrows are 1000..1003).
+namespace bloom
+
+pub const K_UP: i64 = 1000i64
+pub const K_DOWN: i64 = 1001i64
+pub const K_LEFT: i64 = 1002i64
+pub const K_RIGHT: i64 = 1003i64
+
+pub struct FmState {
+    dir: str
+    all: Vec<Entry>
+    shown: Vec<Entry>
+    sel: u64
+    offset: f32
+    filter: str
+    filtering: bool
+    show_hidden: bool
+    sort_size: bool
+    status: str
+}
+
+pub fn fm_open(path: str) -> FmState needs { std.sys.Fs, std.sys.Stdio } {
+    let st: FmState = FmState { dir: path.clone(), all: [], shown: [], sel: 0u64, offset: 0.0f32, filter: "".clone(), filtering: false, show_hidden: false, sort_size: false, status: "".clone() }
+    fm_refresh(mut st)
+    st
+}
+
+/// Re-reads the directory and re-applies the filter.
+pub fn fm_refresh(mut st: FmState) needs { std.sys.Fs, std.sys.Stdio } {
+    st.all = list_dir(st.dir.clone())
+    fm_refilter(mut st)
+}
+
+fn fm_refilter(mut st: FmState) {
+    st.shown = []
+    let i: u64 = 0u64
+    while i < st.all.len() {
+        let e: Entry = st.all.get(i) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+        let keep_hidden: bool = st.show_hidden || !e.hidden
+        let keep_filter: bool = st.filter.len() == 0u64 || contains_ci(e.name.clone(), st.filter.clone())
+        if keep_hidden && keep_filter { st.shown.push(e) }
+        i += 1u64
+    }
+    if st.sort_size { sort_by_size(mut st.shown) }
+    if st.sel >= st.shown.len() { st.sel = if st.shown.len() > 0u64 { st.shown.len() - 1u64 } else { 0u64 } }
+}
+
+fn sort_by_size(mut v: Vec<Entry>) {
+    let n: u64 = v.len()
+    let i: u64 = 0u64
+    while i < n {
+        let j: u64 = 0u64
+        while j + 1u64 < n - i {
+            let a: Entry = v.get(j) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+            let b: Entry = v.get(j + 1u64) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+            if b.size > a.size {
+                let _ = try { v.set(j, b)? } catch { _ => () }
+                let _ = try { v.set(j + 1u64, a)? } catch { _ => () }
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+}
+
+pub fn fm_selected(st: FmState) -> Option<Entry> {
+    if st.sel < st.shown.len() { .Some(st.shown.get(st.sel) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }) } else { .None }
+}
+
+pub fn parent_of(path: str) -> str {
+    let b: [u8] = path.clone()
+    let n: u64 = b.len()
+    if n <= 1u64 { return "/".clone() }
+    let end: u64 = if b[n - 1u64] == 47u8 { n - 1u64 } else { n }
+    let i: u64 = end
+    while i > 0u64 {
+        if b[i - 1u64] == 47u8 {
+            if i == 1u64 { return "/".clone() }
+            let out: Vec<u8> = []
+            let k: u64 = 0u64
+            while k < i - 1u64 { out.push(b[k]); k += 1u64 }
+            return out.to_str() ?? "/".clone()
+        }
+        i -= 1u64
+    }
+    "/".clone()
+}
+
+/// Applies one key. Returns true when the state changed (caller should re-render).
+pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    if st.filtering {
+        if k == 27i64 {
+            st.filtering = false
+            st.filter = "".clone()
+            fm_refilter(mut st)
+            return true
+        }
+        if k == 13i64 || k == 10i64 { st.filtering = false; return true }
+        if k == 127i64 || k == 8i64 {
+            let f: str = st.filter.clone()
+            if f.len() > 0u64 { st.filter = slice_bytes(f.clone(), 0u64, f.len() - 1u64); fm_refilter(mut st) }
+            return true
+        }
+        if k >= 32i64 && k < 127i64 {
+            let b: Vec<u8> = [(k).to_u8()]
+            st.filter = "${st.filter}${b.to_str() ?? ""}"
+            fm_refilter(mut st)
+            st.sel = 0u64
+            return true
+        }
+        return false
+    }
+    if k == K_UP {
+        if st.sel > 0u64 { st.sel -= 1u64; return true }
+        return false
+    }
+    if k == K_DOWN {
+        if st.sel + 1u64 < st.shown.len() { st.sel += 1u64; return true }
+        return false
+    }
+    if k == 13i64 || k == 10i64 || k == K_RIGHT {
+        match fm_selected(st) {
+            .Some(e) => {
+                if e.is_dir {
+                    let next: str = if st.dir == "/".clone() { "/${e.name}" } else { "${st.dir}/${e.name}" }
+                    st.dir = next
+                    st.sel = 0u64
+                    st.offset = 0.0f32
+                    st.filter = "".clone()
+                    st.status = "opened ${e.name}".clone()
+                    fm_refresh(mut st)
+                    return true
+                }
+                st.status = "file: ${e.name} (${fmt_size(e.clone())})".clone()
+                return true
+            }
+            .None => return false
+        }
+    }
+    if k == 127i64 || k == 8i64 || k == K_LEFT {
+        let up: str = parent_of(st.dir.clone())
+        if up != st.dir {
+            st.dir = up
+            st.sel = 0u64
+            st.offset = 0.0f32
+            st.filter = "".clone()
+            fm_refresh(mut st)
+            st.status = "up: ${st.dir}".clone()
+            return true
+        }
+        return false
+    }
+    if k == 47i64 { st.filtering = true; st.status = "type to filter, Enter to keep, Esc to clear".clone(); return true }
+    if k == 104i64 { st.show_hidden = !st.show_hidden; fm_refilter(mut st); st.status = if st.show_hidden { "hidden: shown" } else { "hidden: off" }; return true }
+    if k == 115i64 { st.sort_size = !st.sort_size; fm_refilter(mut st); st.status = if st.sort_size { "sort: size" } else { "sort: name" }; return true }
+    if k == 114i64 { fm_refresh(mut st); st.status = "refreshed".clone(); return true }
+    if k == 103i64 { st.sel = 0u64; return true }
+    if k == 71i64 { if st.shown.len() > 0u64 { st.sel = st.shown.len() - 1u64 }; return true }
+    false
+}
+
+fn slice_bytes(s: str, from: u64, to: u64) -> str {
+    let b: [u8] = s.clone()
+    let out: Vec<u8> = []
+    let i: u64 = from
+    while i < to && i < b.len() { out.push(b[i]); i += 1u64 }
+    out.to_str() ?? ""
+}
+
+/// Renders the current state as a 900x560 frame.
+pub fn fm_frame(mut st: FmState, fbytes: Vec<u8>) -> Scene {
+    let fb: [u8] = fbytes.view_of()
+    let s: Scene = scene(900u64, 560u64)
+    let bone: Color = col(226u8, 221u8, 210u8)
+    let dim: Color = col(140u8, 152u8, 164u8)
+    rect(mut s, 0.0f32, 0.0f32, 900.0f32, 560.0f32, col(10u8, 12u8, 15u8))
+    rrect(mut s, 0.0f32, 0.0f32, 900.0f32, 44.0f32, 0.0f32, col(16u8, 21u8, 27u8))
+    rect(mut s, 0.0f32, 43.0f32, 900.0f32, 1.0f32, col(34u8, 44u8, 54u8))
+    let ui: Ui = ui_new(fbytes.clone())
+    ui.mx = -1000.0f32
+    ui.my = -1000.0f32
+    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 12.0f32, 15.0f32, "bloom fm · ${base_name(st.dir.clone())}".clone(), bone)
+    let _ = draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "${st.shown.len()} of ${st.all.len()} items".clone(), dim)
+    let caret0: u64 = st.filter.len()
+    let _res: InputRes = text_input(mut ui, mut s, 9u64, 330.0f32, 8.0f32, 280.0f32, 28.0f32, st.filter.clone(), mut caret0, 12.0f32)
+    let _ = draw_text_top(mut s, fb.clone(), 292.0f32, 14.0f32, 12.0f32, "find:".clone(), dim)
+
+    let top: f32 = panel(mut s, fb.clone(), 12.0f32, 56.0f32, 876.0f32, 420.0f32, "FILES · ${st.dir}".clone(), 11.0f32)
+    let view_h: f32 = 350.0f32
+    let row_h: f32 = 30.0f32
+    let content_h: f32 = st.shown.len().to_f32() * row_h
+    let off: f32 = wheel_scroll(ui, st.offset, content_h, view_h)
+    push_clip(mut s, 22.0f32, top, 850.0f32, view_h)
+    let ri: u64 = 0u64
+    while ri < st.shown.len() {
+        let e: Entry = st.shown.get(ri) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+        let ry: f32 = top + ri.to_f32() * row_h - off
+        let label: str = if e.is_dir { "${e.name}/" } else { e.name.clone() }
+        let _ = list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, 852.0f32, 26.0f32, label, fmt_size(e.clone()), ri == st.sel, 13.0f32)
+        ri += 1u64
+    }
+    pop_clip(mut s)
+    scrollbar(mut s, 878.0f32, top, view_h, content_h, view_h, off)
+    let sel_name: str = match fm_selected(st) { .Some(e) => e.name, .None => "—".clone() }
+    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${st.shown.len()} entries · selected: ${sel_name} · sort: ${sort_label(st.sort_size)} · hidden: ${hidden_label(st.show_hidden)}".clone(), dim)
+    let msg: str = if st.status.len() > 0u64 { st.status.clone() } else { "↑↓ move · Enter open · Backspace up · / filter · h hidden · s sort · r refresh".clone() }
+    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 518.0f32, 11.0f32, msg, dim)
+    s
+}
+
+fn sort_label(v: bool) -> str { if v { "size".clone() } else { "name".clone() } }
+fn hidden_label(v: bool) -> str { if v { "on".clone() } else { "off".clone() } }
+
+/// Scripted session used as a smoke test: nav → filter → open a directory.
+/// Writes fm-nav.png, fm-filter.png, fm-open.png and returns the number of frames written.
+pub fn fm_session(dir: str, fbytes: Vec<u8>) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
+    let bg: Color = col(10u8, 12u8, 15u8)
+    let st: FmState = fm_open(dir.clone())
+    let written: u64 = 0u64
+    let _ = fm_key(mut st, K_DOWN)
+    let _ = fm_key(mut st, K_DOWN)
+    let s1: Scene = fm_frame(mut st, fbytes.clone())
+    written += save_png(mut s1, bg, "fm-nav.png")
+    // '/' then "bl"
+    let _ = fm_key(mut st, 47i64)
+    let _ = fm_key(mut st, 98i64)
+    let _ = fm_key(mut st, 108i64)
+    let s2: Scene = fm_frame(mut st, fbytes.clone())
+    written += save_png(mut s2, bg, "fm-filter.png")
+    // Esc, then filter to a directory name and open it
+    let _ = fm_key(mut st, 27i64)
+    let _ = fm_key(mut st, 47i64)
+    let _ = fm_key(mut st, 100i64)
+    let _ = fm_key(mut st, 111i64)
+    let _ = fm_key(mut st, 99i64)
+    let _ = fm_key(mut st, 13i64)
+    let _ = fm_key(mut st, 13i64)
+    let s3: Scene = fm_frame(mut st, fbytes.clone())
+    written += save_png(mut s3, bg, "fm-open.png")
+    written
+}

@@ -105,6 +105,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         let n: u64 = save_png(mut s, col(10u8, 12u8, 15u8), "demo.png")
         std.sys.Stdio.eprintln("bloom demo: demo.png (${n} bytes)")
         let nf: u64 = fm_main(fb.clone(), "/home/lain/.hermes/profiles/forgessa/workspace/repos/bloom".clone(), "fm.png".clone())
+        let nses: u64 = fm_session("/home/lain/.hermes/profiles/forgessa/workspace/repos/bloom".clone(), fb.clone())
+        std.sys.Stdio.eprintln("bloom fm session: ${nses} bytes")
         std.sys.Stdio.eprintln("bloom fm: fm.png (${nf} bytes)")
         let nu: u64 = ui_demo_main(fb.clone(), "widgets.png".clone())
         std.sys.Stdio.eprintln("bloom ui: widgets.png (${nu} bytes)")

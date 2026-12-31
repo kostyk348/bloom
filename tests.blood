@@ -206,3 +206,39 @@ test "fm: base_name strips trailing slashes" {
     assert base_name("/home/lain/bloom/".clone()) == "bloom"
     assert base_name("/".clone()) == "/".clone()
 }
+
+test "fm state: navigation, filter, sort, open dir and parent" {
+    provide { std.sys.Host, std.os.Libc } {
+        let st: FmState = fm_open("/home/lain/.hermes/profiles/forgessa/workspace/repos/bloom".clone())
+        assert st.shown.len() > 5u64
+        assert st.sel == 0u64
+        let moved: bool = fm_key(mut st, K_DOWN)
+        assert moved && st.sel == 1u64
+        let back: bool = fm_key(mut st, K_UP)
+        assert back && st.sel == 0u64
+        let _ = fm_key(mut st, 47i64)
+        assert st.filtering
+        let _ = fm_key(mut st, 98i64)
+        assert st.filter == "b"
+        assert st.shown.len() < st.all.len()
+        let _ = fm_key(mut st, 127i64)
+        assert st.filter == ""
+        let _ = fm_key(mut st, 27i64)
+        assert !st.filtering
+        let _ = fm_key(mut st, 115i64)
+        assert st.sort_size
+        let _ = fm_key(mut st, 115i64)
+        assert !st.sort_size
+        let before: str = st.dir.clone()
+        st.sel = 0u64
+        let opened: bool = fm_key(mut st, 13i64)
+        assert opened
+        assert st.dir != before
+        assert parent_of(st.dir.clone()) == before
+        let _ = fm_key(mut st, 127i64)
+        assert st.dir == before
+        assert parent_of("/".clone()) == "/".clone()
+        assert parent_of("/a/b/c".clone()) == "/a/b"
+        assert parent_of("/a".clone()) == "/".clone()
+    }
+}
