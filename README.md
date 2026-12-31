@@ -117,3 +117,24 @@ backspace, caret moves, Enter submit, Tab focus, wheel clamp).
 
 **Boundaries:** no text selection/clipboard, no multi-line fields, caret moves by byte (UTF-8 editing is
 byte-wise), no IME, Tab order is by ascending widget id.
+
+## Research: file-manager parity audit (2026-12-31)
+
+Three subagent audits, 2 011 lines total, in `docs/research/`:
+
+- `fm-terminal.md` (479 lines) — yazi, ranger, lf, nnn, vifm, mc, broot, xplr, superfile, fclm, walk, fzf/fd:
+  feature table, UX tricks (preview, search, bulk rename, selection, bookmarks, tabs, tree, archives,
+  remote, permissions, undo, trash), key models, memory on 100k files (ranger 550 MB … nnn 11 MB),
+  performance techniques (chunked loading, async tasks, discardable previews, lazy sizes, image cache).
+- `fm-gui.md` (597 lines) — Dolphin, Thunar, Nautilus, Nemo, Caja, PCManFM-Qt, Total Commander,
+  Double Commander, Far, fman, Directory Opus, Finder, Explorer, Krusader: ~30 axes, 19 themes,
+  key conventions/collisions, 14 UX principles, P0/P1/P2. Dolphin = reference conflict dialog
+  (date→size→hash) + undo; TC = max operations without undo; Krusader = sync + KRename + hashes.
+- `fm-architecture.md` (935 lines) — the design for `bloom` FM on real Blood APIs: byte `Name`,
+  `FileEntry`/`DirListing` with `order: Vec<u32>` + generation, `VPath` (local/archive/remote),
+  UI thread does no I/O, chunked `readdir` + `statx` on the visible page, three-level cancel,
+  plan→conflicts→execute→verify→commit with `renameat2`/`copy_file_range_all`/journal rollback,
+  freedesktop Trash 1.0 (`$XDG_STATE_HOME/bloom` JSONL journal = undo/redo), archives as VFS
+  (zip/tar/tar.zst), preview (magic + LRU + disk cache), search (memchr/glob/regex chunks),
+  rename templates, duplicate funnel (size → partial xxh64 → full xxh64 → byte compare),
+  vi modes + themes, FakeFs/FakeClock/golden PNG tests, P0/P1/P2 + 15 risks.
