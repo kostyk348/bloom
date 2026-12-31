@@ -50,3 +50,20 @@ sparkline panel, toggles, slider, hazard stripe) → `demo.png`.
 (only the software rasterizer + PNG), no input/events yet, no widgets layer yet — those are the next
 slices (`text` with a bitmap font, `window` via `pkg/ui` host, widgets + layout, then the RAD model
 compiler and the file-manager flagship).
+
+## Text (v0.2.0)
+
+TrueType text: `textfont/` vendors Blood's `pkg/text/font` parser (sfnt/glyf/cmap/hmtx), `text.blood`
+flattens outlines to polylines, rasterizes each glyph with 4x4 supersampled non-zero winding into an
+8-bit coverage `Mask`, and adds it to the Scene as a mask shape (kind 9).
+
+```blood
+let fb: Vec<u8> = std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded("/usr/share/fonts/TTF/DejaVuSans.ttf".clone(), 8u64 * 1024u64 * 1024u64)?)
+let adv: f32 = bloom.draw_text(mut s, fb.clone(), 72.0f32, 80.0f32, 34.0f32, "BLOOM".clone(), bone)
+```
+
+UTF-8 input is decoded to codepoints (2- and 3-byte sequences). Demo now renders real text:
+title, subtitle, CPU/MEM/NET labels, `LOAD · LAST 24H`, gauge `73%`, footer.
+
+**Boundaries:** ASCII + Latin/Greek/Cyrillic BMP only (no 4-byte emoji), no kerning, no word wrap,
+no hinting — coverage is geometric (4x4 supersample), text is slow-ish (~2 s for 86 glyphs in the demo).

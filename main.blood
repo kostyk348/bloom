@@ -30,6 +30,7 @@ pub struct Shape {
 }
 
 pub struct Scene {
+    masks: Vec<Mask>
     w: u64
     h: u64
     shapes: Vec<Shape>
@@ -37,7 +38,7 @@ pub struct Scene {
 
 pub fn scene(w: u64, h: u64) -> Scene {
     let empty: Vec<Shape> = []
-    Scene { w: w, h: h, shapes: empty }
+    Scene { w: w, h: h, shapes: empty, masks: [] }
 }
 
 fn push(mut s: Scene, k: u64, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, c: Color, c2: Color) {
@@ -234,10 +235,24 @@ pub fn render(mut s: Scene, bg: Color) -> Vec<u8> {
             let py: f32 = y.to_f32() + 0.5f32
             let c0: Color = bg
             for sh in s.shapes.clone() {
-                let sc: Color = shape_cov(sh, px, py)
-                if sc.a > 0u8 {
-                    let cov: f32 = sc.a.to_f32() / 255.0f32
-                    c0 = blend(c0, sc, cov)
+                if sh.kind == 9u64 {
+                    let mi: u64 = sh.r.to_u64()
+                    let m: Mask = s.masks.get(mi) ?? Mask { w: 0u64, h: 0u64, cov: [], ox: 0i64, oy: 0i64 }
+                    let mx: i64 = px.to_i64() - m.ox
+                    let my: i64 = py.to_i64() - m.oy
+                    if mx >= 0i64 && my >= 0i64 && mx.to_u64() < m.w && my.to_u64() < m.h {
+                        let mcov: u8 = m.cov.get(my.to_u64() * m.w + mx.to_u64()) ?? 0u8
+                        if mcov > 0u8 {
+                            let gcov: f32 = mcov.to_f32() / 255.0f32
+                            c0 = blend(c0, sh.c, gcov)
+                        }
+                    }
+                } else {
+                    let sc: Color = shape_cov(sh, px, py)
+                    if sc.a > 0u8 {
+                        let cov: f32 = sc.a.to_f32() / 255.0f32
+                        c0 = blend(c0, sc, cov)
+                    }
                 }
             }
             out.push(c0.r)
@@ -278,4 +293,10 @@ pub fn save_png(mut s: Scene, bg: Color, path: str) -> u64 needs { std.sys.Stdio
         }
     }
     wr
+}
+
+/// Adds a glyph-mask shape (mask index `mi`) painted with `c`.
+pub fn push_mask(mut s: Scene, mi: u64, c: Color) {
+    let m: Mask = s.masks.get(mi) ?? Mask { w: 0u64, h: 0u64, cov: [], ox: 0i64, oy: 0i64 }
+    s.shapes.push(Shape { kind: 9u64, x0: m.ox.to_f32(), y0: m.oy.to_f32(), x1: m.ox.to_f32() + m.w.to_f32(), y1: m.oy.to_f32() + m.h.to_f32(), r: mi.to_f32(), c: c.clone(), c2: c.clone() })
 }

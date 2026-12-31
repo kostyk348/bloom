@@ -525,70 +525,73 @@ F2 — rename (batch при мультивыделении), F3 — split, F4 �
 
 ## Источники
 
+Нумерация соответствует ссылкам `[S#]` в тексте.
+
 **Dolphin / KDE**
-- The Dolphin Handbook — Quick Tips: https://docs.kde.org/stable_kf6/en/dolphin/dolphin/quick-tips.html
-- Dolphin Command Reference: https://docs.kde.org/stable_kf6/en/dolphin/dolphin/command-reference.html
-- Dolphin Handbook (PDF): https://docs.kde.org/trunk_kf6/en/dolphin/dolphin/dolphin.pdf
-- Dolphin (Wikipedia): https://en.wikipedia.org/wiki/Dolphin_(file_manager)
-- KIO::FileUndoManager: https://api.kde.org/kio-fileundomanager.html
-- KDE bug 391199 (график скорости): https://bugs.kde.org/show_bug.cgi?id=391199
-- KDE Discuss: конфликт-диалог, «apply to all»: https://discuss.kde.org/t/simplify-the-file-conflict-overwrite-dialog-redesign/5938
-- KDE Discuss: «apply to all» по типам конфликтов: https://discuss.kde.org/t/when-moving-or-copying-files-the-apply-to-all-button-should-apply-differently-to-each-file-conflict-type/46922
-- KDE Discuss: «File already exists» + apply to all: https://discuss.kde.org/t/question-about-dolphins-file-already-exists-dialog-apply-to-all/12429
-- Dolphin Checksums (how-to): https://howtogeek.com/hidden-kde-dolphin-features-you-should-know
-- Dolphin Checksums (Kubuntu Focus): https://kfocus.org/wf/iso-verify.html
+1. [S1] The Dolphin Handbook — Quick Tips: https://docs.kde.org/stable_kf6/en/dolphin/dolphin/quick-tips.html
+2. [S2] Dolphin Command Reference: https://docs.kde.org/stable_kf6/en/dolphin/dolphin/command-reference.html
+3. [S3] Dolphin (Wikipedia): https://en.wikipedia.org/wiki/Dolphin_(file_manager)
+4. [S39] KDE Discuss: конфликт-диалог, «apply to all»: https://discuss.kde.org/t/simplify-the-file-conflict-overwrite-dialog-redesign/5938
+5. [S40] KDE Discuss: «apply to all» по типам конфликтов: https://discuss.kde.org/t/when-moving-or-copying-files-the-apply-to-all-button-should-apply-differently-to-each-file-conflict-type/46922
+6. [S46] KDE Discuss: «File already exists» + apply to all: https://discuss.kde.org/t/question-about-dolphins-file-already-exists-dialog-apply-to-all/12429
+7. [S41] KIO::FileUndoManager: https://api.kde.org/kio-fileundomanager.html
+8. [S42] KDE bug 391199 (график скорости): https://bugs.kde.org/show_bug.cgi?id=391199
+9. [S43] Dolphin Checksums (how-to): https://howtogeek.com/hidden-kde-dolphin-features-you-should-know
+10. [S52] Dolphin Checksums (makeuseof): https://makeuseof.com/ways-check-file-integrity-linux
 
 **Krusader**
-- Krusader Features: https://docs.kde.org/trunk_kf6/en/krusader/krusader/features.html
-- Krusader Synchronizer: https://docs.kde.org/trunk_kf6/en/krusader/krusader/synchronizer.html
-- Krusader site: https://krusader.org/
+11. [S4] Krusader Features: https://docs.kde.org/trunk_kf6/en/krusader/krusader/features.html
+12. [S5] Krusader Synchronizer: https://docs.kde.org/trunk_kf6/en/krusader/krusader/synchronizer.html
+13. [S44] TC: диалог Overwrite (используется также для сверки с Krusader): https://madsenworld.dk/tcmd/onlinehelp_dark/totalcmd.chm/dlg_overwrite.htm
 
 **Total Commander / Double Commander / Far**
-- Total Commander features: https://totalcommander.pro/features.html
-- TC overwrite dialog: https://madsenworld.dk/tcmd/onlinehelp_dark/totalcmd.chm/dlg_overwrite.htm
-- TC plugins (WCX/WDX/WFX/WLX): https://softnexi.net/software/windows/total-commander
-- Double Commander «What is DC»: https://doublecmd.github.io/doc/en/about.html
-- Double Commander site: https://doublecommander.com/
-- Far Manager (Wikipedia): https://en.wikipedia.org/wiki/Far_Manager
-- Far Manager intro / hotkeys: https://conemu.github.io/en/FarManager.html
+14. [S8] Total Commander features: https://totalcommander.pro/features.html
+15. [S9] TC overwrite dialog: https://madsenworld.dk/tcmd/onlinehelp_dark/totalcmd.chm/dlg_overwrite.htm
+16. [S10] TC plugins (WCX/WDX/WFX/WLX): https://softnexi.net/software/windows/total-commander
+17. [S6] Double Commander «What is DC»: https://doublecmd.github.io/doc/en/about.html
+18. [S7] Double Commander site: https://doublecommander.com/
+19. [S11] Far Manager (Wikipedia): https://en.wikipedia.org/wiki/Far_Manager
+20. [S12] Far Manager intro / hotkeys: https://conemu.github.io/en/FarManager.html
 
 **GTK-менеджеры**
-- Thunar Bulk Renamer: https://docs.xfce.org/xfce/thunar/bulk-renamer/start
-- Thunar Custom Actions: https://docs.xfce.org/xfce/thunar/custom-actions
-- Thunar: работа с файлами (undo, свойства): https://docs.xfce.org/xfce/thunar/working-with-files-and-folders
-- Xfce 4.18 tour (undo/redo, checksums): https://xfce.org/about/tour418
-- Thunar issue #1027 (опасный undo): https://gitlab.xfce.org/xfce/thunar/-/issues/1027
-- Nautilus: переименование нескольких файлов: https://help.gnome.org/gnome-help/files-rename-multiple.html
-- GNOME Discourse: прогресс-диалог/пауза: https://discourse.gnome.org/t/add-a-progress-dialogue-to-nautilus/33808
-- Nautilus undo (bug 167501): https://bugzilla.gnome.org/show_bug.cgi?id=167501
-- Nemo (LinuxLinks): https://www.linuxlinks.com/nemo-file-manager-cinnamon-desktop-environment/
-- Nemo: F3/F4 и плагины: https://www.siberoloji.com/how-to-use-nemo-file-manager-effectively-with-cinnamon-desktop-on-linux-mint
-- Nemo undo manager (source): https://github.com/linuxmint/nemo/blob/master/src/nemo-view.c
-- Caja (MATE docs): https://mate-desktop.org/docs/user/applications/caja/
-- Caja (LinuxLinks): https://www.linuxlinks.com/caja-file-manager-mate-desktop/
-- PCManFM-Qt (LXQt wiki): https://lxqt-project.org/wiki/Pcmanfm-qt.html
-- PCManFM-Qt (Lubuntu manual): https://manual.lubuntu.me/master/2/2.4/2.4.4/pcmanfm-qt.html
-- PCManFM-Qt CHANGELOG: https://github.com/lxqt/pcmanfm-qt/blob/master/CHANGELOG
+21. [S18] Thunar Bulk Renamer: https://docs.xfce.org/xfce/thunar/bulk-renamer/start
+22. [S19] Thunar Custom Actions: https://docs.xfce.org/xfce/thunar/custom-actions
+23. [S20] Thunar: работа с файлами (undo, свойства): https://docs.xfce.org/xfce/thunar/working-with-files-and-folders
+24. [S21] Xfce 4.18 tour (undo/redo, checksums): https://xfce.org/about/tour418
+25. [S22] Thunar issue #1027 (опасный undo): https://gitlab.xfce.org/xfce/thunar/-/issues/1027
+26. [S50] Thunar NEWS (вкладка Permissions): https://gitlab.xfce.org/xfce/thunar/-/raw/master/NEWS
+27. [S23] Nautilus: переименование нескольких файлов: https://help.gnome.org/gnome-help/files-rename-multiple.html
+28. [S24] GNOME Discourse: прогресс-диалог/пауза: https://discourse.gnome.org/t/add-a-progress-dialogue-to-nautilus/33808
+29. [S25] Nautilus undo (bug 167501): https://bugzilla.gnome.org/show_bug.cgi?id=167501
+30. [S47] Nautilus: практический гид по поиску/навигации: https://rottenwifi.com/using-file-manager-nautilus-in-ubuntu-linux
+31. [S26] Nemo (LinuxLinks): https://www.linuxlinks.com/nemo-file-manager-cinnamon-desktop-environment/
+32. [S27] Nemo: F3/F4 и плагины: https://www.siberoloji.com/how-to-use-nemo-file-manager-effectively-with-cinnamon-desktop-on-linux-mint
+33. [S51] Nemo undo manager (source): https://github.com/linuxmint/nemo/blob/master/src/nemo-view.c
+34. [S28] Caja (MATE docs): https://mate-desktop.org/docs/user/applications/caja/
+35. [S29] Caja (LinuxLinks): https://www.linuxlinks.com/caja-file-manager-mate-desktop/
+36. [S30] PCManFM-Qt (LXQt wiki): https://lxqt-project.org/wiki/Pcmanfm-qt.html
+37. [S31] PCManFM-Qt (Lubuntu manual): https://manual.lubuntu.me/master/2/2.4/2.4.4/pcmanfm-qt.html
+38. [S32] PCManFM-Qt CHANGELOG: https://github.com/lxqt/pcmanfm-qt/blob/master/CHANGELOG
 
 **fman / Directory Opus**
-- fman shortcuts: https://fman.io/docs/shortcuts
-- fman basics: https://fman.io/docs
-- fman site: https://fman.io/
-- Directory Opus features: https://dopus.com/download
-- Directory Opus: The Lister: https://docs.dopus.com/doku.php?id=basic_concepts:the_lister
-- Directory Opus: Tabs: https://docs.dopus.com/doku.php?id=basic_concepts:the_lister:tabs
+39. [S13] fman shortcuts: https://fman.io/docs/shortcuts
+40. [S14] fman basics: https://fman.io/docs
+41. [S15] Directory Opus features: https://dopus.com/download
+42. [S16] Directory Opus: The Lister: https://docs.dopus.com/doku.php?id=basic_concepts:the_lister
+43. [S17] Directory Opus 12 Reference Manual (PDF): https://directory-opus.de/assets/files/Opus12_Reference_Manual.pdf
 
 **Finder / Windows Explorer**
-- Finder: organize files: https://support.apple.com/guide/mac-help/organize-your-files-in-the-finder-mchle9f0a1b2/mac
-- Finder: change view: https://support.apple.com/guide/mac-help/change-folders-displayed-finder-mac-mchldaafb302/mac
-- Finder: tags: https://support.apple.com/guide/mac-help/tag-files-and-folders-mchlp15236/mac
-- Finder on Mac (iMac guide): https://support.apple.com/guide/imac/finder-apddf030866a/2025/mac/26
-- Windows 11 File Explorer features: https://forgepc.co.uk/picks/best-windows-11-file-explorer-features-2026
-- Windows 11 AI actions: https://blogs.windows.com/windowsexperience/2025/10/16/new-experiences-currently-rolling-out-for-windows-11
-- Windows conflict / merge folders: https://windowsforum.com/tutorials/how-to-safely-merge-folders-in-windows-10-and-11-file-explorer-conflict-choices-and-robocopy.449854
-- Windows copy dialog: https://howto.mediadoma.com/speed-up-file-copying-in-windows-11-hotkeys-robocopy-teracopy-and-a-zip-archive
+44. [S33] Finder: organize files: https://support.apple.com/guide/mac-help/organize-your-files-in-the-finder-mchle9f0a1b2/mac
+45. [S34] Finder: change view: https://support.apple.com/guide/mac-help/change-folders-displayed-finder-mac-mchldaafb302/mac
+46. [S35] Finder: tags: https://support.apple.com/guide/mac-help/tag-files-and-folders-mchlp15236/mac
+47. [S36] Windows 11 File Explorer features: https://forgepc.co.uk/picks/best-windows-11-file-explorer-features-2026
+48. [S53] Windows 11 24H2/25H2: обзор улучшений: https://windowscentral.com/microsoft/windows-11/file-explorers-best-features-available-in-2025-on-windows-11-version-25h2-and-24h2
+49. [S37] Windows 11 AI actions: https://blogs.windows.com/windowsexperience/2025/10/16/new-experiences-currently-rolling-out-for-windows-11
+50. [S38] Windows conflict / merge folders: https://windowsforum.com/tutorials/how-to-safely-merge-folders-in-windows-10-and-11-file-explorer-conflict-choices-and-robocopy.449854
+51. [S48] Windows copy dialog: https://howto.mediadoma.com/speed-up-file-copying-in-windows-11-hotkeys-robocopy-teracopy-and-a-zip-archive
 
 **Индексация и поиск**
-- Baloo (KDE UserBase): https://userbase.kde.org/Baloo
-- fsearch (macOS-порт, для сравнения подходов): https://github.com/noahdunnagan/fsearch
-- Vicinae: file search backends (Spotlight/Everything): https://docs.vicinae.com/file-search
+52. [S45] Baloo (KDE UserBase): https://userbase.kde.org/Baloo
+53. [S49] Vicinae: file search backends (Spotlight/Everything): https://docs.vicinae.com/file-search
+54. fsearch (macOS-порт, для сравнения подходов): https://github.com/noahdunnagan/fsearch
+55. Dolphin Handbook (PDF): https://docs.kde.org/trunk_kf6/en/dolphin/dolphin/dolphin.pdf

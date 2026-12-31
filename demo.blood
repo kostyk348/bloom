@@ -1,7 +1,7 @@
 // demo.blood — a RIG-style dashboard rendered by bloom (headless, software rasterizer).
 namespace bloom
 
-pub fn build() -> bloom.Scene {
+pub fn build(fbytes: [u8]) -> bloom.Scene needs { std.sys.Stdio } {
     let s: bloom.Scene = scene(900u64, 560u64)
     let bg: bloom.Color = bloom.col(10u8, 12u8, 15u8)
     let steel: bloom.Color = bloom.col(18u8, 22u8, 28u8)
@@ -23,8 +23,6 @@ pub fn build() -> bloom.Scene {
     bloom.rstroke(mut s, 40.0f32, 32.0f32, 820.0f32, 74.0f32, 14.0f32, 2.0f32, bloom.cola(255u8, 138u8, 31u8, 120u8))
     bloom.rrect(mut s, 40.0f32, 32.0f32, 8.0f32, 74.0f32, 4.0f32, amber)
     // title bars (stand-ins for text in v0)
-    bloom.rrect(mut s, 72.0f32, 52.0f32, 210.0f32, 16.0f32, 6.0f32, bone)
-    bloom.rrect(mut s, 72.0f32, 78.0f32, 330.0f32, 10.0f32, 5.0f32, dim)
 
     // three stat cards
     let cx: f32 = 40.0f32
@@ -33,10 +31,8 @@ pub fn build() -> bloom.Scene {
         let x: f32 = cx + i.to_f32() * 276.0f32
         bloom.rrect(mut s, x, 128.0f32, 260.0f32, 104.0f32, 14.0f32, steel)
         bloom.rstroke(mut s, x, 128.0f32, 260.0f32, 104.0f32, 14.0f32, 1.6f32, bloom.cola(120u8, 140u8, 160u8, 70u8))
-        bloom.rrect(mut s, x + 18.0f32, 148.0f32, 92.0f32, 10.0f32, 5.0f32, dim)
         let accent: bloom.Color = if i == 0u64 { teal } else { if i == 1u64 { amber } else { red } }
         bloom.rrect(mut s, x + 18.0f32, 170.0f32, 150.0f32, 30.0f32, 8.0f32, accent)
-        bloom.rrect(mut s, x + 18.0f32, 208.0f32, 190.0f32, 8.0f32, 4.0f32, dim)
         i += 1u64
     }
 
@@ -60,7 +56,6 @@ pub fn build() -> bloom.Scene {
     // sparkline panel
     bloom.rrect(mut s, 40.0f32, 256.0f32, 480.0f32, 190.0f32, 14.0f32, steel)
     bloom.rstroke(mut s, 40.0f32, 256.0f32, 480.0f32, 190.0f32, 14.0f32, 1.6f32, bloom.cola(120u8, 140u8, 160u8, 70u8))
-    bloom.rrect(mut s, 62.0f32, 276.0f32, 120.0f32, 10.0f32, 5.0f32, dim)
     let pts: Vec<f32> = [420.0f32, 404.0f32, 412.0f32, 380.0f32, 388.0f32, 352.0f32, 360.0f32, 330.0f32, 338.0f32, 306.0f32, 312.0f32, 292.0f32].to_vec()
     let j: u64 = 0u64
     while j < 11u64 {
@@ -89,12 +84,24 @@ pub fn build() -> bloom.Scene {
 
     // hazard strip at the bottom
     bloom.hazard(mut s, 8.0f32, 534.0f32, 892.0f32, 18.0f32, amber, bloom.col(12u8, 14u8, 17u8))
+    // text layer: TrueType outlines -> coverage masks
+    let _ = bloom.draw_text(mut s, fbytes.clone(), 72.0f32, 80.0f32, 34.0f32, "BLOOM".clone(), bone)
+    let _ = bloom.draw_text(mut s, fbytes.clone(), 72.0f32, 100.0f32, 12.0f32, "RIG dashboard · pure Blood rasterizer".clone(), dim)
+    let _ = bloom.draw_text(mut s, fbytes.clone(), 62.0f32, 300.0f32, 13.0f32, "LOAD · LAST 24H".clone(), dim)
+    let _ = bloom.draw_text(mut s, fbytes.clone(), 652.0f32, 360.0f32, 34.0f32, "73%".clone(), bone)
+    let _ = bloom.draw_text(mut s, fbytes.clone(), 58.0f32, 164.0f32, 12.0f32, "CPU".clone(), dim)
+    let _ = bloom.draw_text(mut s, fbytes.clone(), 334.0f32, 164.0f32, 12.0f32, "MEM".clone(), dim)
+    let _ = bloom.draw_text(mut s, fbytes.clone(), 610.0f32, 164.0f32, 12.0f32, "NET".clone(), dim)
+    let _ = bloom.draw_text(mut s, fbytes.clone(), 60.0f32, 526.0f32, 11.0f32, "agent-sidecar · bsup · buring".clone(), dim)
+
     s
 }
 
-pub fn main() -> u8 {
+pub fn main() -> u8 fails { std.sys.IoError } {
     provide { std.sys.Host, std.os.Libc } {
-        let s: Scene = build()
+        let fpath: str = "/usr/share/fonts/TTF/DejaVuSans.ttf".clone()
+        let fb: Vec<u8> = std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(fpath.clone(), 8u64 * 1024u64 * 1024u64)?)
+        let s: Scene = build(fb.clone())
         let n: u64 = save_png(mut s, col(10u8, 12u8, 15u8), "demo.png")
         std.sys.Stdio.eprintln("bloom demo: demo.png (${n} bytes)")
         0u8
