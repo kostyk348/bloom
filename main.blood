@@ -19,6 +19,10 @@ pub fn cola(r: u8, g: u8, b: u8, a: u8) -> Color {
 }
 
 pub struct Shape {
+    cx0: f32
+    cy0: f32
+    cx1: f32
+    cy1: f32
     kind: u64
     x0: f32
     y0: f32
@@ -34,15 +38,47 @@ pub struct Scene {
     w: u64
     h: u64
     shapes: Vec<Shape>
+    cx0: f32
+    cy0: f32
+    cx1: f32
+    cy1: f32
+    clip_stack: Vec<f32>
 }
 
 pub fn scene(w: u64, h: u64) -> Scene {
     let empty: Vec<Shape> = []
-    Scene { w: w, h: h, shapes: empty, masks: [] }
+    Scene { w: w, h: h, shapes: empty, masks: [], cx0: 0.0f32, cy0: 0.0f32, cx1: w.to_f32(), cy1: h.to_f32(), clip_stack: [] }
+}
+
+/// Pushes a scissor rectangle (intersected with the current clip).
+pub fn push_clip(mut s: Scene, x: f32, y: f32, w: f32, h: f32) {
+    s.clip_stack.push(s.cx0)
+    s.clip_stack.push(s.cy0)
+    s.clip_stack.push(s.cx1)
+    s.clip_stack.push(s.cy1)
+    if x > s.cx0 { s.cx0 = x }
+    if y > s.cy0 { s.cy0 = y }
+    if x + w < s.cx1 { s.cx1 = x + w }
+    if y + h < s.cy1 { s.cy1 = y + h }
+}
+
+/// Pops the scissor rectangle pushed by `push_clip`.
+pub fn pop_clip(mut s: Scene) {
+    let n: u64 = s.clip_stack.len()
+    if n < 4u64 { return }
+    let a1: f32 = s.clip_stack.get(n - 1u64) ?? 0.0f32
+    let a2: f32 = s.clip_stack.get(n - 2u64) ?? 0.0f32
+    let a3: f32 = s.clip_stack.get(n - 3u64) ?? 0.0f32
+    let a4: f32 = s.clip_stack.get(n - 4u64) ?? 0.0f32
+    s.clip_stack.truncate(n - 4u64)
+    s.cx1 = a1
+    s.cy1 = a2
+    s.cx0 = a3
+    s.cy0 = a4
 }
 
 fn push(mut s: Scene, k: u64, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, c: Color, c2: Color) {
-    s.shapes.push(Shape { kind: k, x0: x0, y0: y0, x1: x1, y1: y1, r: r, c: c.clone(), c2: c2.clone() })
+    s.shapes.push(Shape { kind: k, x0: x0, y0: y0, x1: x1, y1: y1, r: r, c: c.clone(), c2: c2.clone(), cx0: s.cx0, cy0: s.cy0, cx1: s.cx1, cy1: s.cy1 })
 }
 
 /// Filled rectangle.
@@ -235,6 +271,7 @@ pub fn render(mut s: Scene, bg: Color) -> Vec<u8> {
             let py: f32 = y.to_f32() + 0.5f32
             let c0: Color = bg
             for sh in s.shapes.clone() {
+                if px < sh.cx0 || px > sh.cx1 || py < sh.cy0 || py > sh.cy1 { continue }
                 let is_round: bool = sh.kind == 3u64 || sh.kind == 4u64
                 let bx0: f32 = if is_round { sh.x0 - sh.r } else if sh.x0 < sh.x1 { sh.x0 } else { sh.x1 }
                 let bx1: f32 = if is_round { sh.x0 + sh.r } else if sh.x0 < sh.x1 { sh.x1 } else { sh.x0 }
@@ -307,5 +344,5 @@ pub fn push_mask(mut s: Scene, x0: i64, y0: i64, mi: u64, c: Color) {
     let m: Mask = s.masks.get(mi) ?? Mask { ox: 0i64, oy: 0i64, w: 0u64, h: 0u64, cov: [], key: 0u64 }
     let fx: f32 = x0.to_f32()
     let fy: f32 = y0.to_f32()
-    s.shapes.push(Shape { kind: 9u64, x0: fx, y0: fy, x1: fx + m.w.to_f32(), y1: fy + m.h.to_f32(), r: mi.to_f32(), c: c.clone(), c2: c.clone() })
+    s.shapes.push(Shape { kind: 9u64, x0: fx, y0: fy, x1: fx + m.w.to_f32(), y1: fy + m.h.to_f32(), r: mi.to_f32(), c: c.clone(), c2: c.clone(), cx0: s.cx0, cy0: s.cy0, cx1: s.cx1, cy1: s.cy1 })
 }

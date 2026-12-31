@@ -28,22 +28,22 @@ test "rect covers its interior and blends on the edge" {
 
 test "ui_hit tests the rectangle" {
     let ui: Ui = ui_new(Vec.with_capacity_u8(0u64))
-    let inside: Ui = Ui { mx: 50.0f32, my: 20.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui.fbytes.clone() }
+    let inside: Ui = ui_at(ui.fbytes.clone(), 50.0f32, 20.0f32, false, false)
     assert ui_hit(inside, 40.0f32, 10.0f32, 20.0f32, 20.0f32)
-    let outside: Ui = Ui { mx: 100.0f32, my: 20.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui.fbytes.clone() }
+    let outside: Ui = ui_at(ui.fbytes.clone(), 100.0f32, 20.0f32, false, false)
     assert !ui_hit(outside, 40.0f32, 10.0f32, 20.0f32, 20.0f32)
 }
 
 test "button reports a click only when the pointer is inside and clicked" {
     let s: Scene = scene(200u64, 80u64)
     let ui0: Ui = ui_new(Vec.with_capacity_u8(0u64))
-    let over: Ui = Ui { mx: 50.0f32, my: 20.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let over: Ui = ui_at(ui0.fbytes.clone(), 50.0f32, 20.0f32, true, true)
     let hit: bool = button(mut over, mut s, 1u64, 20.0f32, 10.0f32, 80.0f32, 30.0f32, "OK".clone(), 12.0f32)
     assert hit
-    let miss: Ui = Ui { mx: 150.0f32, my: 20.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let miss: Ui = ui_at(ui0.fbytes.clone(), 150.0f32, 20.0f32, true, true)
     let hit2: bool = button(mut miss, mut s, 1u64, 20.0f32, 10.0f32, 80.0f32, 30.0f32, "OK".clone(), 12.0f32)
     assert !hit2
-    let quiet: Ui = Ui { mx: 50.0f32, my: 20.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let quiet: Ui = ui_at(ui0.fbytes.clone(), 50.0f32, 20.0f32, false, false)
     let hit3: bool = button(mut quiet, mut s, 1u64, 20.0f32, 10.0f32, 80.0f32, 30.0f32, "OK".clone(), 12.0f32)
     assert !hit3
 }
@@ -51,10 +51,10 @@ test "button reports a click only when the pointer is inside and clicked" {
 test "toggle flips on click and keeps state otherwise" {
     let s: Scene = scene(120u64, 60u64)
     let ui0: Ui = ui_new(Vec.with_capacity_u8(0u64))
-    let over: Ui = Ui { mx: 30.0f32, my: 20.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let over: Ui = ui_at(ui0.fbytes.clone(), 30.0f32, 20.0f32, true, true)
     let v1: bool = toggle(mut over, mut s, 7u64, 10.0f32, 10.0f32, 44.0f32, 24.0f32, false)
     assert v1
-    let idle: Ui = Ui { mx: 30.0f32, my: 20.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let idle: Ui = ui_at(ui0.fbytes.clone(), 30.0f32, 20.0f32, false, false)
     let v2: bool = toggle(mut idle, mut s, 7u64, 10.0f32, 10.0f32, 44.0f32, 24.0f32, true)
     assert v2
 }
@@ -62,11 +62,12 @@ test "toggle flips on click and keeps state otherwise" {
 test "slider follows the pointer while dragging" {
     let s: Scene = scene(260u64, 60u64)
     let ui0: Ui = ui_new(Vec.with_capacity_u8(0u64))
-    let down: Ui = Ui { mx: 120.0f32, my: 20.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let down: Ui = ui_at(ui0.fbytes.clone(), 120.0f32, 20.0f32, true, true)
     let v: f32 = slider(mut down, mut s, 9u64, 20.0f32, 10.0f32, 200.0f32, 0.2f32)
     // (120 - 20) / 200 = 0.5
     assert v > 0.45f32 && v < 0.55f32
-    let drag: Ui = Ui { mx: 400.0f32, my: 20.0f32, down: true, clicked: false, wheel: 0.0f32, hot: 0u64, active: 9u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let drag: Ui = ui_at(ui0.fbytes.clone(), 400.0f32, 20.0f32, true, false)
+    drag.active = 9u64
     let v2: f32 = slider(mut drag, mut s, 9u64, 20.0f32, 10.0f32, 200.0f32, 0.2f32)
     assert v2 == 1.0f32
 }
@@ -74,10 +75,10 @@ test "slider follows the pointer while dragging" {
 test "checkbox and list_row respond to clicks" {
     let s: Scene = scene(300u64, 120u64)
     let ui0: Ui = ui_new(Vec.with_capacity_u8(0u64))
-    let over: Ui = Ui { mx: 40.0f32, my: 20.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let over: Ui = ui_at(ui0.fbytes.clone(), 40.0f32, 20.0f32, true, true)
     let c: bool = checkbox(mut over, mut s, 11u64, 20.0f32, 12.0f32, "preview".clone(), false, 12.0f32)
     assert c
-    let over2: Ui = Ui { mx: 60.0f32, my: 80.0f32, down: true, clicked: true, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: ui0.fbytes.clone() }
+    let over2: Ui = ui_at(ui0.fbytes.clone(), 60.0f32, 80.0f32, true, true)
     let r: bool = list_row(mut over2, mut s, 12u64, 10.0f32, 70.0f32, 200.0f32, 28.0f32, "notes.md".clone(), "3 KB".clone(), false, 13.0f32)
     assert r
 }
@@ -100,4 +101,75 @@ test "rounded rect and circle primitives push shapes with valid bounds" {
     let out: Vec<u8> = render(mut s, col(0u8, 0u8, 0u8))
     let i: u64 = (40u64 * 80u64 + 40u64) * 4u64
     assert (out.get(i + 2u64) ?? 0u8) == 200u8
+}
+
+test "clip rect hides pixels outside the scissor" {
+    let s: Scene = scene(20u64, 20u64)
+    rect(mut s, 0.0f32, 0.0f32, 20.0f32, 20.0f32, col(255u8, 255u8, 255u8))
+    push_clip(mut s, 5.0f32, 5.0f32, 10.0f32, 10.0f32)
+    rect(mut s, 0.0f32, 0.0f32, 20.0f32, 20.0f32, col(255u8, 0u8, 0u8))
+    pop_clip(mut s)
+    let out: Vec<u8> = render(mut s, col(0u8, 0u8, 0u8))
+    let i: u64 = (2u64 * 20u64 + 2u64) * 4u64
+    assert (out.get(i) ?? 0u8) == 255u8 && (out.get(i + 1u64) ?? 0u8) == 255u8
+    let j: u64 = (10u64 * 20u64 + 10u64) * 4u64
+    assert (out.get(j) ?? 0u8) == 255u8 && (out.get(j + 1u64) ?? 0u8) == 0u8
+}
+
+test "text_input accepts typing, backspace, caret moves and Enter submit" {
+    let s: Scene = scene(300u64, 60u64)
+    let ui: Ui = ui_new(Vec.with_capacity_u8(0u64))
+    ui.focus = 5u64
+    ui_type(mut ui, 104u8)
+    ui_type(mut ui, 105u8)
+    let c0: u64 = 0u64
+    let r1: InputRes = text_input(mut ui, mut s, 5u64, 10.0f32, 10.0f32, 200.0f32, 28.0f32, "".clone(), mut c0, 12.0f32)
+    assert r1.text == "hi"
+    assert r1.caret == 2u64
+    assert !r1.submit
+    ui_end_frame(mut ui)
+    ui.k_back = true
+    let c1: u64 = 2u64
+    let r2: InputRes = text_input(mut ui, mut s, 5u64, 10.0f32, 10.0f32, 200.0f32, 28.0f32, r1.text.clone(), mut c1, 12.0f32)
+    assert r2.text == "h"
+    ui_end_frame(mut ui)
+    ui.k_left = true
+    let c2: u64 = 1u64
+    let r3: InputRes = text_input(mut ui, mut s, 5u64, 10.0f32, 10.0f32, 200.0f32, 28.0f32, r2.text.clone(), mut c2, 12.0f32)
+    assert r3.caret == 0u64
+    ui_end_frame(mut ui)
+    ui.k_enter = true
+    let c3: u64 = 0u64
+    let r4: InputRes = text_input(mut ui, mut s, 5u64, 10.0f32, 10.0f32, 200.0f32, 28.0f32, r3.text.clone(), mut c3, 12.0f32)
+    assert r4.submit
+    assert ui.focus == 0u64
+}
+
+test "tab moves focus to the next field" {
+    let s: Scene = scene(300u64, 120u64)
+    let ui: Ui = ui_new(Vec.with_capacity_u8(0u64))
+    ui.focus = 5u64
+    ui.k_tab = true
+    let c0: u64 = 0u64
+    let _r1: InputRes = text_input(mut ui, mut s, 5u64, 10.0f32, 10.0f32, 200.0f32, 28.0f32, "a".clone(), mut c0, 12.0f32)
+    assert ui.focus == 0u64
+    assert ui.tab_armed
+    ui_end_frame(mut ui)
+    let c1: u64 = 0u64
+    let _r2: InputRes = text_input(mut ui, mut s, 6u64, 10.0f32, 60.0f32, 200.0f32, 28.0f32, "b".clone(), mut c1, 12.0f32)
+    assert ui.focus == 6u64
+}
+
+test "wheel_scroll clamps and ui_end_frame clears edges" {
+    let ui: Ui = ui_new(Vec.with_capacity_u8(0u64))
+    ui.wheel = 2.0f32
+    let off: f32 = wheel_scroll(ui, 10.0f32, 400.0f32, 100.0f32)
+    assert off == 0.0f32
+    ui.wheel = -3.0f32
+    let off2: f32 = wheel_scroll(ui, 10.0f32, 400.0f32, 100.0f32)
+    assert off2 > 100.0f32 && off2 < 130.0f32
+    let off3: f32 = wheel_scroll(ui, 10.0f32, 80.0f32, 100.0f32)
+    assert off3 == 0.0f32
+    ui_end_frame(mut ui)
+    assert ui.wheel == 0.0f32
 }

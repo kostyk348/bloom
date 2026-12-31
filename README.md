@@ -97,3 +97,23 @@ button click, toggle, slider drag, checkbox, list_row, scrollbar and the rasteri
 
 **Boundaries:** no keyboard focus traversal, no text input field, no drag-and-drop, no scrolling
 clipping (content must fit the panel), single font per Ui, no HiDPI scaling.
+
+## Clipping, text input and scroll (v0.4.0)
+
+- **Per-shape scissor**: `push_clip(s, x, y, w, h)` / `pop_clip(s)`; each shape records the clip rect at
+  push time (`Shape.cx0..cy1`) and the renderer skips pixels outside it — lists scroll inside panels
+  without bleeding over borders.
+- **`text_input(ui, s, id, x, y, w, h, value, mut caret, size) -> InputRes{text, caret, submit}`**:
+  focus on click, typing (`ui_type(ui, byte)`), Backspace/Delete, Left/Right/Home/End, Enter submits and
+  releases focus, Tab hands focus to the next field (`tab_armed`/`tab_after`), horizontal scroll of long
+  text with a clipped caret.
+- **`wheel_scroll(ui, offset, content_h, view_h) -> offset`** — wheel scrolling clamped to content.
+- **`ui_end_frame(ui)`** clears per-frame edges (clicked, wheel, typed, key flags).
+- `ui_at(fbytes, mx, my, down, clicked)` — test/headless constructor.
+
+`widgets.png` now shows a focused search field (`screenshot` + caret), a clipped 12-row file list scrolled
+by 40 px with a scrollbar, and the same controls row. `blood test` — 13 tests (adds clip, typing,
+backspace, caret moves, Enter submit, Tab focus, wheel clamp).
+
+**Boundaries:** no text selection/clipboard, no multi-line fields, caret moves by byte (UTF-8 editing is
+byte-wise), no IME, Tab order is by ascending widget id.

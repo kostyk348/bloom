@@ -3,6 +3,17 @@
 namespace bloom
 
 pub struct Ui {
+    typed: Vec<u8>
+    k_back: bool
+    k_del: bool
+    k_enter: bool
+    k_left: bool
+    k_right: bool
+    k_home: bool
+    k_end: bool
+    k_tab: bool
+    tab_armed: bool
+    tab_after: u64
     mx: f32
     my: f32
     down: bool
@@ -15,7 +26,7 @@ pub struct Ui {
 }
 
 pub fn ui_new(fbytes: Vec<u8>) -> Ui {
-    Ui { mx: -1000.0f32, my: -1000.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: fbytes.clone() }
+    Ui { mx: -1000.0f32, my: -1000.0f32, down: false, clicked: false, wheel: 0.0f32, hot: 0u64, active: 0u64, focus: 0u64, fbytes: fbytes.clone(), typed: [], k_back: false, k_del: false, k_enter: false, k_left: false, k_right: false, k_home: false, k_end: false, k_tab: false, tab_armed: false, tab_after: 0u64 }
 }
 
 pub fn ui_hit(ui: Ui, x: f32, y: f32, w: f32, h: f32) -> bool {
@@ -193,4 +204,114 @@ pub fn scrollbar(mut s: Scene, x: f32, y: f32, h: f32, total: f32, view: f32, of
     let ty: f32 = y + (h - thumb_h) * clampi(tpos, 0.0f32, 1.0f32)
     rrect(mut s, x, y, 6.0f32, h, 3.0f32, col(22u8, 29u8, 36u8))
     rrect(mut s, x, ty, 6.0f32, thumb_h, 3.0f32, col(79u8, 127u8, 122u8))
+}
+
+/// Convenience constructor for tests / headless frames: a Ui with a given pointer state.
+pub fn ui_at(fbytes: Vec<u8>, mx: f32, my: f32, down: bool, clicked: bool) -> Ui {
+    let u: Ui = ui_new(fbytes)
+    u.mx = mx
+    u.my = my
+    u.down = down
+    u.clicked = clicked
+    u
+}
+
+/// Queues a typed byte (call from the event loop before drawing widgets).
+pub fn ui_type(mut ui: Ui, b: u8) {
+    ui.typed.push(b)
+}
+
+/// Result of a text field: the new value, the caret position and whether Enter was pressed.
+pub struct InputRes {
+    text: str
+    caret: u64
+    submit: bool
+}
+
+fn bytes_to_str(b: Vec<u8>) -> str {
+    b.to_str() ?? ""
+}
+
+/// Single-line text field with a caret, selection-less editing, Tab focus cycling.
+/// `value`/`caret` are passed in and returned in `InputRes`.
+pub fn text_input(mut ui: Ui, mut s: Scene, id: u64, x: f32, y: f32, w: f32, h: f32, value: str, mut caret: u64, size: f32) -> InputRes {
+    let hovered: bool = ui_hit(ui, x, y, w, h)
+    if hovered { ui.hot = id }
+    if ui.clicked && hovered {
+        ui.focus = id
+        ui.active = 0u64
+        caret = value.len()
+    }
+    if ui.tab_armed && id > ui.tab_after && ui.focus == 0u64 {
+        ui.focus = id
+        ui.tab_armed = false
+    }
+    let focused: bool = ui.focus == id
+    let mut_text: Vec<u8> = std.bytes.of_str(value.clone())
+    let mut_caret: u64 = caret
+    let mut_submit: bool = false
+    if mut_caret > mut_text.len() { mut_caret = mut_text.len() }
+    if focused {
+        let n: u64 = ui.typed.len()
+        let ti: u64 = 0u64
+        while ti < n {
+            let b: u8 = ui.typed.get(ti) ?? 0u8
+            let _ = try { mut_text.insert(mut_caret, b)? } catch { _ => () }
+            mut_caret += 1u64
+            ti += 1u64
+        }
+        if ui.k_back && mut_caret > 0u64 {
+            let _ = try { mut_text.remove(mut_caret - 1u64)? } catch { _ => 0u8 }
+            mut_caret -= 1u64
+        }
+        if ui.k_del && mut_caret < mut_text.len() { let _ = try { mut_text.remove(mut_caret)? } catch { _ => 0u8 } }
+        if ui.k_left && mut_caret > 0u64 { mut_caret -= 1u64 }
+        if ui.k_right && mut_caret < mut_text.len() { mut_caret += 1u64 }
+        if ui.k_home { mut_caret = 0u64 }
+        if ui.k_end { mut_caret = mut_text.len() }
+        if ui.k_enter { mut_submit = true; ui.focus = 0u64; ui.tab_armed = true; ui.tab_after = id }
+        if ui.k_tab { ui.focus = 0u64; ui.tab_armed = true; ui.tab_after = id }
+    }
+    rrect(mut s, x, y, w, h, 5.0f32, col(12u8, 17u8, 22u8))
+    rstroke(mut s, x, y, w, h, 5.0f32, if focused { 1.5f32 } else { 1.0f32 }, if focused { col(255u8, 138u8, 31u8) } else if hovered { col(79u8, 127u8, 122u8) } else { col(40u8, 52u8, 64u8) })
+    let txt: str = bytes_to_str(mut_text.clone())
+    let pad: f32 = 8.0f32
+    let tw: f32 = text_width(ui.fbytes.clone(), size, txt.clone())
+    let shift: f32 = if tw > w - pad * 2.0f32 { tw - (w - pad * 2.0f32) } else { 0.0f32 }
+    push_clip(mut s, x + 2.0f32, y + 2.0f32, w - 4.0f32, h - 4.0f32)
+    let _ = draw_text_top(mut s, ui.fbytes.clone(), x + pad - shift, y + (h - size) * 0.5f32, size, txt.clone(), col(226u8, 221u8, 210u8))
+    if focused {
+        let head: Vec<u8> = []
+        let hi: u64 = 0u64
+        while hi < mut_caret && hi < mut_text.len() {
+            head.push(mut_text.get(hi) ?? 0u8)
+            hi += 1u64
+        }
+        let cw: f32 = text_width(ui.fbytes.clone(), size, bytes_to_str(head))
+        rect(mut s, x + pad - shift + cw, y + 5.0f32, 1.5f32, h - 10.0f32, col(255u8, 138u8, 31u8))
+    }
+    pop_clip(mut s)
+    InputRes { text: txt, caret: mut_caret, submit: mut_submit }
+}
+
+/// Applies the wheel to a scroll offset and clamps it to [0, content_h - view_h].
+pub fn wheel_scroll(ui: Ui, offset: f32, content_h: f32, view_h: f32) -> f32 {
+    let max_off: f32 = if content_h > view_h { content_h - view_h } else { 0.0f32 }
+    let v: f32 = offset - ui.wheel * 36.0f32
+    clampi(v, 0.0f32, max_off)
+}
+
+/// Clears the per-frame input edges (call at the end of a frame).
+pub fn ui_end_frame(mut ui: Ui) {
+    ui.clicked = false
+    ui.wheel = 0.0f32
+    ui.typed.clear()
+    ui.k_back = false
+    ui.k_del = false
+    ui.k_enter = false
+    ui.k_left = false
+    ui.k_right = false
+    ui.k_home = false
+    ui.k_end = false
+    ui.k_tab = false
 }
