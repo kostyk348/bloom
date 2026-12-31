@@ -1,0 +1,9 @@
+Package {
+    name: "bloom"
+    version: "0.1.0"
+    entry: "bloom.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "image", source: .Blood }
+    ]
+}

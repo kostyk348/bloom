@@ -1,0 +1,281 @@
+// bloom — immediate-mode 2D toolkit in Blood (zero deps, software rasterizer, headless-first).
+// Shapes are collected in a Scene, then rasterized per pixel with analytic anti-aliasing (SDF)
+// and written as PNG through pkg/image. No GPU, no window needed to prove a frame.
+namespace bloom
+
+pub struct Color {
+    r: u8
+    g: u8
+    b: u8
+    a: u8
+}
+
+pub fn col(r: u8, g: u8, b: u8) -> Color {
+    Color { r: r, g: g, b: b, a: 255u8 }
+}
+
+pub fn cola(r: u8, g: u8, b: u8, a: u8) -> Color {
+    Color { r: r, g: g, b: b, a: a }
+}
+
+pub struct Shape {
+    kind: u64
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+    r: f32
+    c: Color
+    c2: Color
+}
+
+pub struct Scene {
+    w: u64
+    h: u64
+    shapes: Vec<Shape>
+}
+
+pub fn scene(w: u64, h: u64) -> Scene {
+    let empty: Vec<Shape> = []
+    Scene { w: w, h: h, shapes: empty }
+}
+
+fn push(mut s: Scene, k: u64, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, c: Color, c2: Color) {
+    s.shapes.push(Shape { kind: k, x0: x0, y0: y0, x1: x1, y1: y1, r: r, c: c.clone(), c2: c2.clone() })
+}
+
+/// Filled rectangle.
+pub fn rect(mut s: Scene, x: f32, y: f32, w: f32, h: f32, c: Color) {
+    push(mut s, 0u64, x, y, x + w, y + h, 0.0f32, c, c)
+}
+
+/// Filled rounded rectangle.
+pub fn rrect(mut s: Scene, x: f32, y: f32, w: f32, h: f32, r: f32, c: Color) {
+    push(mut s, 1u64, x, y, x + w, y + h, r, c, c)
+}
+
+/// Rounded-rect outline of thickness `t`.
+pub fn rstroke(mut s: Scene, x: f32, y: f32, w: f32, h: f32, r: f32, t: f32, c: Color) {
+    push(mut s, 2u64, x, y, x + w, y + h, r, c, cola(0u8, 0u8, 0u8, t.to_u8()))
+}
+
+/// Filled circle.
+pub fn circle(mut s: Scene, cx: f32, cy: f32, r: f32, c: Color) {
+    push(mut s, 3u64, cx, cy, cx + r, cy + r, r, c, c)
+}
+
+/// Soft radial glow: alpha falls off to zero at radius r.
+pub fn glow(mut s: Scene, cx: f32, cy: f32, r: f32, c: Color) {
+    push(mut s, 4u64, cx, cy, cx + r, cy + r, r, c, c)
+}
+
+/// Diagonal hazard stripes inside a rect.
+pub fn hazard(mut s: Scene, x: f32, y: f32, w: f32, h: f32, c: Color, c2: Color) {
+    push(mut s, 5u64, x, y, x + w, y + h, 10.0f32, c, c2)
+}
+
+/// Line segment with thickness.
+pub fn line(mut s: Scene, x0: f32, y0: f32, x1: f32, y1: f32, t: f32, c: Color) {
+    push(mut s, 6u64, x0, y0, x1, y1, t, c, c)
+}
+
+/// Vertical gradient rectangle (top c, bottom c2).
+pub fn vgrad(mut s: Scene, x: f32, y: f32, w: f32, h: f32, c: Color, c2: Color) {
+    push(mut s, 7u64, x, y, x + w, y + h, 0.0f32, c, c2)
+}
+
+/// Horizontal gradient rectangle (left c, right c2).
+pub fn hgrad(mut s: Scene, x: f32, y: f32, w: f32, h: f32, c: Color, c2: Color) {
+    push(mut s, 8u64, x, y, x + w, y + h, 0.0f32, c, c2)
+}
+
+fn absf(v: f32) -> f32 {
+    if v < 0.0f32 { -v } else { v }
+}
+
+fn minf(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+fn maxf(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+fn clamp01(v: f32) -> f32 {
+    if v < 0.0f32 { 0.0f32 } else { if v > 1.0f32 { 1.0f32 } else { v } }
+}
+
+fn sqrtf(x: f32) -> f32 {
+    if x <= 0.0f32 { return 0.0f32 }
+    let g: f32 = x
+    let i: u64 = 0u64
+    while i < 20u64 {
+        g = 0.5f32 * (g + x / g)
+        i += 1u64
+    }
+    g
+}
+
+/// Signed distance to a rounded rectangle (negative inside).
+fn sd_rrect(px: f32, py: f32, x: f32, y: f32, w: f32, h: f32, r: f32) -> f32 {
+    let cx: f32 = x + w * 0.5f32
+    let cy: f32 = y + h * 0.5f32
+    let hx: f32 = w * 0.5f32 - r
+    let hy: f32 = h * 0.5f32 - r
+    let dx: f32 = absf(px - cx) - hx
+    let dy: f32 = absf(py - cy) - hy
+    let ax: f32 = maxf(dx, 0.0f32)
+    let ay: f32 = maxf(dy, 0.0f32)
+    let outside: f32 = sqrtf(ax * ax + ay * ay)
+    let inside: f32 = minf(maxf(dx, dy), 0.0f32)
+    outside + inside - r
+}
+
+fn mix_u8(a: u8, b: u8, t: f32) -> u8 {
+    let v: f32 = a.to_f32() + (b.to_f32() - a.to_f32()) * t
+    v.to_u8()
+}
+
+fn blend(dst: Color, src: Color, cov: f32) -> Color {
+    let a: f32 = (src.a.to_f32() / 255.0f32) * clamp01(cov)
+    if a <= 0.0f32 { return dst }
+    Color {
+        r: mix_u8(dst.r, src.r, a)
+        g: mix_u8(dst.g, src.g, a)
+        b: mix_u8(dst.b, src.b, a)
+        a: 255u8
+    }
+}
+
+/// Coverage of one shape at a pixel centre.
+fn shape_cov(sh: Shape, px: f32, py: f32) -> Color {
+    if sh.kind == 0u64 {
+        if px >= sh.x0 && px <= sh.x1 && py >= sh.y0 && py <= sh.y1 { return sh.c }
+        return cola(0u8, 0u8, 0u8, 0u8)
+    }
+    if sh.kind == 1u64 || sh.kind == 2u64 {
+        let d: f32 = sd_rrect(px, py, sh.x0, sh.y0, sh.x1 - sh.x0, sh.y1 - sh.y0, sh.r)
+        if sh.kind == 1u64 {
+            let cov: f32 = clamp01(0.5f32 - d)
+            return Color { r: sh.c.r, g: sh.c.g, b: sh.c.b, a: (255.0f32 * cov).to_u8() }
+        }
+        let t: f32 = sh.c2.a.to_f32()
+        let cov2: f32 = clamp01(0.5f32 - (absf(d) - t * 0.5f32))
+        return Color { r: sh.c.r, g: sh.c.g, b: sh.c.b, a: (255.0f32 * cov2).to_u8() }
+    }
+    if sh.kind == 3u64 {
+        let dx: f32 = px - sh.x0
+        let dy: f32 = py - sh.y0
+        let d: f32 = sqrtf(dx * dx + dy * dy) - sh.r
+        let cov: f32 = clamp01(0.5f32 - d)
+        return Color { r: sh.c.r, g: sh.c.g, b: sh.c.b, a: (255.0f32 * cov).to_u8() }
+    }
+    if sh.kind == 4u64 {
+        let dx: f32 = px - sh.x0
+        let dy: f32 = py - sh.y0
+        let d: f32 = sqrtf(dx * dx + dy * dy)
+        if d >= sh.r { return cola(0u8, 0u8, 0u8, 0u8) }
+        let k: f32 = 1.0f32 - d / sh.r
+        let a: f32 = (sh.c.a.to_f32()) * k * k
+        return Color { r: sh.c.r, g: sh.c.g, b: sh.c.b, a: a.to_u8() }
+    }
+    if sh.kind == 5u64 {
+        if px < sh.x0 || px > sh.x1 || py < sh.y0 || py > sh.y1 { return cola(0u8, 0u8, 0u8, 0u8) }
+        let band: f32 = (px + py) % 28.0f32
+        if band < 14.0f32 { return sh.c }
+        return sh.c2
+    }
+    if sh.kind == 6u64 {
+        let vx: f32 = sh.x1 - sh.x0
+        let vy: f32 = sh.y1 - sh.y0
+        let wx: f32 = px - sh.x0
+        let wy: f32 = py - sh.y0
+        let len2: f32 = vx * vx + vy * vy
+        let tt: f32 = if len2 > 0.0f32 { clamp01((wx * vx + wy * vy) / len2) } else { 0.0f32 }
+        let cx: f32 = sh.x0 + vx * tt
+        let cy: f32 = sh.y0 + vy * tt
+        let dx: f32 = px - cx
+        let dy: f32 = py - cy
+        let d: f32 = sqrtf(dx * dx + dy * dy) - sh.r * 0.5f32
+        let cov: f32 = clamp01(0.5f32 - d)
+        return Color { r: sh.c.r, g: sh.c.g, b: sh.c.b, a: (255.0f32 * cov).to_u8() }
+    }
+    if sh.kind == 7u64 {
+        if px < sh.x0 || px > sh.x1 || py < sh.y0 || py > sh.y1 { return cola(0u8, 0u8, 0u8, 0u8) }
+        let t: f32 = clamp01((py - sh.y0) / maxf(sh.y1 - sh.y0, 1.0f32))
+        return Color {
+            r: mix_u8(sh.c.r, sh.c2.r, t)
+            g: mix_u8(sh.c.g, sh.c2.g, t)
+            b: mix_u8(sh.c.b, sh.c2.b, t)
+            a: 255u8
+        }
+    }
+    if sh.kind == 8u64 {
+        if px < sh.x0 || px > sh.x1 || py < sh.y0 || py > sh.y1 { return cola(0u8, 0u8, 0u8, 0u8) }
+        let t: f32 = clamp01((px - sh.x0) / maxf(sh.x1 - sh.x0, 1.0f32))
+        return Color {
+            r: mix_u8(sh.c.r, sh.c2.r, t)
+            g: mix_u8(sh.c.g, sh.c2.g, t)
+            b: mix_u8(sh.c.b, sh.c2.b, t)
+            a: 255u8
+        }
+    }
+    cola(0u8, 0u8, 0u8, 0u8)
+}
+
+/// Rasterize the scene into RGBA8 bytes (row-major, top to bottom).
+pub fn render(mut s: Scene, bg: Color) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity_u8(s.w * s.h * 4u64)
+    let y: u64 = 0u64
+    while y < s.h {
+        let x: u64 = 0u64
+        while x < s.w {
+            let px: f32 = x.to_f32() + 0.5f32
+            let py: f32 = y.to_f32() + 0.5f32
+            let c0: Color = bg
+            for sh in s.shapes.clone() {
+                let sc: Color = shape_cov(sh, px, py)
+                if sc.a > 0u8 {
+                    let cov: f32 = sc.a.to_f32() / 255.0f32
+                    c0 = blend(c0, sc, cov)
+                }
+            }
+            out.push(c0.r)
+            out.push(c0.g)
+            out.push(c0.b)
+            out.push(c0.a)
+            x += 1u64
+        }
+        y += 1u64
+    }
+    out
+}
+
+pub fn save_png(mut s: Scene, bg: Color, path: str) -> u64 needs { std.sys.Stdio, std.sys.Fs } {
+    let bytes: Vec<u8> = render(mut s, bg)
+    let img = image.Image { w: s.w.to_u32(), h: s.h.to_u32(), pixels: bytes }
+    let png_failed: bool = false
+    let png: Vec<u8> = try {
+        image.png_encode(img)?
+    } catch {
+        _ => {
+            png_failed = true
+            Vec.with_capacity_u8(0u64)
+        }
+    }
+    if png_failed {
+        std.sys.Stdio.eprintln("bloom: png encode failed")
+        return 0u64
+    }
+    let n: u64 = png.len()
+    let wr: u64 = try {
+        std.sys.Fs.write_atomic(path.clone(), png)?
+        n
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bloom: cannot write ${path}")
+            0u64
+        }
+    }
+    wr
+}

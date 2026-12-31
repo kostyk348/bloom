@@ -1,0 +1,102 @@
+// demo.blood — a RIG-style dashboard rendered by bloom (headless, software rasterizer).
+namespace bloom
+
+pub fn build() -> bloom.Scene {
+    let s: bloom.Scene = scene(900u64, 560u64)
+    let bg: bloom.Color = bloom.col(10u8, 12u8, 15u8)
+    let steel: bloom.Color = bloom.col(18u8, 22u8, 28u8)
+    let amber: bloom.Color = bloom.col(255u8, 138u8, 31u8)
+    let red: bloom.Color = bloom.col(193u8, 18u8, 31u8)
+    let teal: bloom.Color = bloom.col(79u8, 127u8, 122u8)
+    let bone: bloom.Color = bloom.col(226u8, 221u8, 210u8)
+    let dim: bloom.Color = bloom.col(122u8, 138u8, 152u8)
+
+    // backdrop: vertical gradient + amber halo behind the gauge
+    bloom.vgrad(mut s, 0.0f32, 0.0f32, 900.0f32, 560.0f32, bloom.col(16u8, 22u8, 30u8), bloom.col(7u8, 9u8, 12u8))
+    bloom.glow(mut s, 690.0f32, 250.0f32, 320.0f32, bloom.cola(255u8, 138u8, 31u8, 70u8))
+
+    // left accent rail
+    bloom.rect(mut s, 0.0f32, 0.0f32, 8.0f32, 560.0f32, amber)
+
+    // header plate
+    bloom.rrect(mut s, 40.0f32, 32.0f32, 820.0f32, 74.0f32, 14.0f32, steel)
+    bloom.rstroke(mut s, 40.0f32, 32.0f32, 820.0f32, 74.0f32, 14.0f32, 2.0f32, bloom.cola(255u8, 138u8, 31u8, 120u8))
+    bloom.rrect(mut s, 40.0f32, 32.0f32, 8.0f32, 74.0f32, 4.0f32, amber)
+    // title bars (stand-ins for text in v0)
+    bloom.rrect(mut s, 72.0f32, 52.0f32, 210.0f32, 16.0f32, 6.0f32, bone)
+    bloom.rrect(mut s, 72.0f32, 78.0f32, 330.0f32, 10.0f32, 5.0f32, dim)
+
+    // three stat cards
+    let cx: f32 = 40.0f32
+    let i: u64 = 0u64
+    while i < 3u64 {
+        let x: f32 = cx + i.to_f32() * 276.0f32
+        bloom.rrect(mut s, x, 128.0f32, 260.0f32, 104.0f32, 14.0f32, steel)
+        bloom.rstroke(mut s, x, 128.0f32, 260.0f32, 104.0f32, 14.0f32, 1.6f32, bloom.cola(120u8, 140u8, 160u8, 70u8))
+        bloom.rrect(mut s, x + 18.0f32, 148.0f32, 92.0f32, 10.0f32, 5.0f32, dim)
+        let accent: bloom.Color = if i == 0u64 { teal } else { if i == 1u64 { amber } else { red } }
+        bloom.rrect(mut s, x + 18.0f32, 170.0f32, 150.0f32, 30.0f32, 8.0f32, accent)
+        bloom.rrect(mut s, x + 18.0f32, 208.0f32, 190.0f32, 8.0f32, 4.0f32, dim)
+        i += 1u64
+    }
+
+    // gauge ring (arc of 24 dots)
+    let gx: f32 = 690.0f32
+    let gy: f32 = 350.0f32
+    bloom.circle(mut s, gx, gy, 96.0f32, bloom.col(14u8, 18u8, 24u8))
+    bloom.glow(mut s, gx, gy, 150.0f32, bloom.cola(255u8, 138u8, 31u8, 55u8))
+    let k: u64 = 0u64
+    while k < 24u64 {
+        let ang: f32 = (k.to_f32() / 24.0f32) * 6.2831853f32 - 1.5707963f32
+        let ax: f32 = gx + 80.0f32 * ang.cos()
+        let ay: f32 = gy + 80.0f32 * ang.sin()
+        let cc: bloom.Color = if k < 16u64 { amber } else { bloom.cola(120u8, 130u8, 140u8, 90u8) }
+        bloom.circle(mut s, ax, ay, 6.0f32, cc)
+        k += 1u64
+    }
+    bloom.circle(mut s, gx, gy, 56.0f32, bloom.col(20u8, 26u8, 34u8))
+    bloom.rstroke(mut s, gx - 56.0f32, gy - 56.0f32, 112.0f32, 112.0f32, 56.0f32, 2.0f32, amber)
+
+    // sparkline panel
+    bloom.rrect(mut s, 40.0f32, 256.0f32, 480.0f32, 190.0f32, 14.0f32, steel)
+    bloom.rstroke(mut s, 40.0f32, 256.0f32, 480.0f32, 190.0f32, 14.0f32, 1.6f32, bloom.cola(120u8, 140u8, 160u8, 70u8))
+    bloom.rrect(mut s, 62.0f32, 276.0f32, 120.0f32, 10.0f32, 5.0f32, dim)
+    let pts: Vec<f32> = [420.0f32, 404.0f32, 412.0f32, 380.0f32, 388.0f32, 352.0f32, 360.0f32, 330.0f32, 338.0f32, 306.0f32, 312.0f32, 292.0f32].to_vec()
+    let j: u64 = 0u64
+    while j < 11u64 {
+        let x0: f32 = 62.0f32 + j.to_f32() * 36.0f32
+        let y0: f32 = pts.get(j) ?? 400.0f32
+        let x1: f32 = 62.0f32 + (j + 1u64).to_f32() * 36.0f32
+        let y1: f32 = pts.get(j + 1u64) ?? 400.0f32
+        bloom.line(mut s, x0, y0, x1, y1, 3.0f32, amber)
+        bloom.circle(mut s, x0, y0, 3.5f32, bone)
+        j += 1u64
+    }
+
+    // toggles + slider row
+    let t: u64 = 0u64
+    while t < 3u64 {
+        let x: f32 = 40.0f32 + t.to_f32() * 150.0f32
+        bloom.rrect(mut s, x, 470.0f32, 96.0f32, 34.0f32, 17.0f32, bloom.col(24u8, 32u8, 40u8))
+        bloom.rstroke(mut s, x, 470.0f32, 96.0f32, 34.0f32, 17.0f32, 2.0f32, bloom.cola(120u8, 140u8, 160u8, 120u8))
+        let on: bloom.Color = if t == 0u64 { teal } else { bloom.col(60u8, 70u8, 80u8) }
+        bloom.circle(mut s, x + 20.0f32 + t.to_f32() * 12.0f32, 487.0f32, 11.0f32, on)
+        t += 1u64
+    }
+    bloom.rrect(mut s, 520.0f32, 478.0f32, 340.0f32, 10.0f32, 5.0f32, bloom.col(26u8, 34u8, 42u8))
+    bloom.rrect(mut s, 520.0f32, 478.0f32, 214.0f32, 10.0f32, 5.0f32, amber)
+    bloom.circle(mut s, 734.0f32, 483.0f32, 13.0f32, bone)
+
+    // hazard strip at the bottom
+    bloom.hazard(mut s, 8.0f32, 534.0f32, 892.0f32, 18.0f32, amber, bloom.col(12u8, 14u8, 17u8))
+    s
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let s: Scene = build()
+        let n: u64 = save_png(mut s, col(10u8, 12u8, 15u8), "demo.png")
+        std.sys.Stdio.eprintln("bloom demo: demo.png (${n} bytes)")
+        0u8
+    }
+}
