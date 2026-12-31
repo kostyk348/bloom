@@ -19,10 +19,12 @@ pub struct FmState {
     show_hidden: bool
     sort_size: bool
     status: str
+    prompt_kind: u64
+    prompt: str
 }
 
 pub fn fm_open(path: str) -> FmState needs { std.sys.Fs, std.sys.Stdio } {
-    let st: FmState = FmState { dir: path.clone(), all: [], shown: [], sel: 0u64, offset: 0.0f32, filter: "".clone(), filtering: false, show_hidden: false, sort_size: false, status: "".clone() }
+    let st: FmState = FmState { dir: path.clone(), all: [], shown: [], sel: 0u64, offset: 0.0f32, filter: "".clone(), filtering: false, show_hidden: false, sort_size: false, status: "".clone(), prompt_kind: 0u64, prompt: "".clone() }
     fm_refresh(mut st)
     st
 }
@@ -89,7 +91,8 @@ pub fn parent_of(path: str) -> str {
 }
 
 /// Applies one key. Returns true when the state changed (caller should re-render).
-pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    if st.prompt_kind != 0u64 { return fm_prompt_key(mut st, k) }
     if st.filtering {
         if k == 27i64 {
             st.filtering = false
@@ -153,6 +156,10 @@ pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio
         return false
     }
     if k == 47i64 { st.filtering = true; st.status = "type to filter, Enter to keep, Esc to clear".clone(); return true }
+    if k == 100i64 { return fm_do_trash(mut st) }
+    if k == 117i64 { st.status = undo_last(); fm_refresh(mut st); return true }
+    if k == 110i64 { st.prompt_kind = 2u64; st.prompt = "".clone(); st.status = "new dir name (Enter to create, Esc to cancel)".clone(); return true }
+    if k == 82i64 { st.prompt_kind = 3u64; st.prompt = "".clone(); st.status = "rename to (Enter to apply, Esc to cancel)".clone(); return true }
     if k == 104i64 { st.show_hidden = !st.show_hidden; fm_refilter(mut st); st.status = if st.show_hidden { "hidden: shown" } else { "hidden: off" }; return true }
     if k == 115i64 { st.sort_size = !st.sort_size; fm_refilter(mut st); st.status = if st.sort_size { "sort: size" } else { "sort: name" }; return true }
     if k == 114i64 { fm_refresh(mut st); st.status = "refreshed".clone(); return true }
@@ -205,7 +212,7 @@ pub fn fm_frame(mut st: FmState, fbytes: Vec<u8>) -> Scene {
     scrollbar(mut s, 878.0f32, top, view_h, content_h, view_h, off)
     let sel_name: str = match fm_selected(st) { .Some(e) => e.name, .None => "—".clone() }
     let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${st.shown.len()} entries · selected: ${sel_name} · sort: ${sort_label(st.sort_size)} · hidden: ${hidden_label(st.show_hidden)}".clone(), dim)
-    let msg: str = if st.status.len() > 0u64 { st.status.clone() } else { "↑↓ move · Enter open · Backspace up · / filter · h hidden · s sort · r refresh".clone() }
+    let msg: str = if st.prompt_kind != 0u64 { "${st.prompt}█" } else if st.status.len() > 0u64 { st.status.clone() } else { "↑↓ move · Enter open · Backspace up · / filter · d trash · u undo · n mkdir · R rename · h hidden · s sort · r refresh".clone() }
     let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 518.0f32, 11.0f32, msg, dim)
     s
 }
@@ -215,7 +222,7 @@ fn hidden_label(v: bool) -> str { if v { "on".clone() } else { "off".clone() } }
 
 /// Scripted session used as a smoke test: nav → filter → open a directory.
 /// Writes fm-nav.png, fm-filter.png, fm-open.png and returns the number of frames written.
-pub fn fm_session(dir: str, fbytes: Vec<u8>) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
+pub fn fm_session(dir: str, fbytes: Vec<u8>) -> u64 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     let bg: Color = col(10u8, 12u8, 15u8)
     let st: FmState = fm_open(dir.clone())
     let written: u64 = 0u64
@@ -240,4 +247,64 @@ pub fn fm_session(dir: str, fbytes: Vec<u8>) -> u64 needs { std.sys.Fs, std.sys.
     let s3: Scene = fm_frame(mut st, fbytes.clone())
     written += save_png(mut s3, bg, "fm-open.png")
     written
+}
+
+/// Handles keys while a prompt (new dir / rename) is open.
+fn fm_prompt_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    if k == 27i64 { st.prompt_kind = 0u64; st.prompt = "".clone(); st.status = "cancelled".clone(); return true }
+    if k == 127i64 || k == 8i64 {
+        let p: str = st.prompt.clone()
+        if p.len() > 0u64 { st.prompt = slice_bytes(p.clone(), 0u64, p.len() - 1u64) }
+        return true
+    }
+    if k == 13i64 || k == 10i64 {
+        let pk: u64 = st.prompt_kind
+        let text: str = st.prompt.clone()
+        st.prompt_kind = 0u64
+        st.prompt = "".clone()
+        if text.len() == 0u64 { return true }
+        if pk == 2u64 {
+            let ok: bool = mkdir_in(st.dir.clone(), text.clone())
+            st.status = if ok { "created ${text}/" } else { "mkdir failed: ${text}" }
+            fm_refresh(mut st)
+            return true
+        }
+        if pk == 3u64 {
+            let old: str = match fm_selected(st) { .Some(e) => e.name, .None => "".clone() }
+            if old.len() == 0u64 { st.status = "rename: nothing selected".clone(); return true }
+            let ok2: bool = rename_in(st.dir.clone(), old.clone(), text.clone())
+            st.status = if ok2 { "renamed ${old} → ${text}" } else { "rename failed: ${old}" }
+            fm_refresh(mut st)
+            return true
+        }
+        return true
+    }
+    if k >= 32i64 && k < 127i64 {
+        let b: Vec<u8> = [(k).to_u8()]
+        st.prompt = "${st.prompt}${b.to_str() ?? ""}"
+        return true
+    }
+    false
+}
+
+/// Full path of the selected entry ("" when nothing is selected).
+pub fn fm_sel_path(st: FmState) -> str {
+    match fm_selected(st) {
+        .Some(e) => if st.dir == "/".clone() { "/${e.name}" } else { "${st.dir}/${e.name}" },
+        .None => "".clone()
+    }
+}
+
+/// Trash the selected entry (`d`). Returns a status message.
+fn fm_do_trash(mut st: FmState) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let p: str = fm_sel_path(st)
+    if p.len() == 0u64 { st.status = "trash: nothing selected".clone(); return true }
+    let t: Trashed = trash_put(p.clone())
+    if t.ok {
+        st.status = "trashed ${p} → ${t.to}"
+        fm_refresh(mut st)
+    } else {
+        st.status = "trash failed: ${p}".clone()
+    }
+    true
 }

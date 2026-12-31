@@ -139,7 +139,7 @@ pub fn build_fm(fbytes: Vec<u8>, path: str, selected: u64, offset: f32, filter: 
     // status bar
     let sel_name: str = if selected < shown.len() { (shown.get(selected) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }).name } else { "".clone() }
     let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${shown.len()} entries · selected: ${sel_name}".clone(), dim)
-    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 516.0f32, 11.0f32, "bloom fm 0.5.0 · real directory listing via std.sys.Fs.list + lstat".clone(), dim)
+    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 516.0f32, 11.0f32, "bloom fm 0.8.0 · real directory listing via std.sys.Fs.list + lstat".clone(), dim)
     s
 }
 

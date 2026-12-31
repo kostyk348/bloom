@@ -90,7 +90,7 @@ pub fn tui_render(st: FmState, cols: u64, rows: u64) needs { std.os.Libc } {
     while bi < blank { out.push(10u8); bi += 1u64 }
     let sel_name: str = match fm_selected(st) { .Some(e) => e.name, .None => "—".clone() }
     let foot1: str = " ${st.shown.len()} entries · selected: ${sel_name} · sort: ${sort_label(st.sort_size)} · hidden: ${hidden_label(st.show_hidden)}"
-    let foot2: str = if st.status.len() > 0u64 { " ${st.status}" } else { " ↑↓ move · Enter open · Backspace up · / filter · h hidden · s sort · r refresh · q quit".clone() }
+    let foot2: str = if st.prompt_kind != 0u64 { " ${st.prompt}█" } else if st.status.len() > 0u64 { " ${st.status}" } else { " ↑↓ move · Enter open · Backspace up · / filter · d trash · u undo · n mkdir · R rename · h hidden · s sort · q quit".clone() }
     let f1: str = tui_pad(tui_clip(foot1.clone(), cols), cols)
     let f2: str = tui_pad(tui_clip(foot2.clone(), cols), cols)
     out.push(27u8); out.push(91u8); out.push(55u8); out.push(109u8)
@@ -105,7 +105,7 @@ pub fn tui_render(st: FmState, cols: u64, rows: u64) needs { std.os.Libc } {
 }
 
 /// Interactive loop: returns the exit code (0 on 'q' or EOF).
-pub fn tui_run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, std.sys.Tty } {
+pub fn tui_run(dir: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, std.sys.Tty, std.sys.Env, std.sys.Clock } {
     let st: FmState = fm_open(dir.clone())
     let fd0: std.os.Fd = std.os.from_raw(0i32)
     let mode: std.sys.TtyMode = std.sys.TtyMode { words: [0u64; 9] }

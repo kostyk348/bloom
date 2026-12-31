@@ -207,3 +207,26 @@ pumping bloom frames, or a terminal host).
 
 **Boundaries:** this host is text-mode (the raster `fm_frame` is still used for PNG proof / the future
 graphical window); no file operations yet, no preview pane, single selection, no mouse.
+
+## File operations: trash, undo, mkdir, rename (v0.8.0)
+
+`fm_ops.blood` — real operations driven from `bfm`:
+
+| key | action |
+|---|---|
+| `d` | move the selected entry to the **freedesktop Trash 1.0** (`~/.local/share/Trash/files/<name>` + `info/<name>.trashinfo` with `Path=` and `DeletionDate=`), collision-safe names (`name.2`, `name.3` …) |
+| `u` | undo the last trash: file returns to its original path, `.trashinfo` is removed, journal line dropped |
+| `n` | prompt → create a directory in the current one |
+| `R` | prompt → rename the selected entry |
+
+Details: `trash_put` uses `rename` with a `copy_file` + `remove_tree` fallback for cross-device moves;
+the journal is `~/.local/share/bloom/journal.tsv` (`trash<TAB>from<TAB>to<TAB>info`) and doubles as the
+undo/redo source; `iso_date` formats UTC `DeletionDate` via the civil-from-days algorithm; prompts use a
+separate `prompt_kind`/`prompt` state (Enter applies, Esc cancels) so filter typing is untouched.
+
+Verified by `scripts/smoke_ops.sh` (pty session: `n box ⏎`, `↓↓ d`, `u`, `q`) → `SMOKE_OPS OK`:
+`box/` created, `beta.txt` trashed and restored, status lines `created box/`, `trashed …`, `restored …`.
+`blood test` — 19 tests (adds `iso_date` (1970 + 2023-11-14T22:13:20), `field`, `journal_lines`).
+
+**Boundaries:** undo covers trash only (copy/move/rename undo is next); `copy_into` exists but has no key
+binding (needs a second pane to pick a destination); no progress bars for large trees yet.

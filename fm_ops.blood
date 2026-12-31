@@ -1,0 +1,247 @@
+// fm_ops.blood — file operations for bfm: trash (freedesktop Trash 1.0), undo journal, mkdir, rename.
+namespace bloom
+
+pub struct Trashed {
+    ok: bool
+    to: str
+    info: str
+}
+
+pub fn home_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var("HOME".clone()) ?? "/tmp".clone()
+}
+
+fn join(a: str, b: str) -> str {
+    if a == "/".clone() { return "/${b}" }
+    "${a}/${b}"
+}
+
+/// Collision-free name inside `dir`: "name", "name.2", "name.3" …
+fn unique_child(dir: str, name: str) -> str needs { std.sys.Fs } {
+    let cand: str = join(dir.clone(), name.clone())
+    let exists: bool = try { let st: std.sys.Stat = std.sys.Fs.lstat(cand.clone())?; let _ = st; true } catch { _ => false }
+    if !exists { return cand }
+    let n: u64 = 2u64
+    while n < 1000u64 {
+        let c: str = join(dir.clone(), "${name}.${n}")
+        let e: bool = try { let st: std.sys.Stat = std.sys.Fs.lstat(c.clone())?; let _ = st; true } catch { _ => false }
+        if !e { return c }
+        n += 1u64
+    }
+    cand
+}
+
+/// "YYYY-MM-DDThh:mm:ss" from unix nanoseconds (UTC).
+pub fn iso_date(ns: i64) -> str {
+    let secs: i64 = if ns < 0i64 { 0i64 } else { ns / 1000000000i64 }
+    let days: i64 = secs / 86400i64
+    let rem: i64 = secs - days * 86400i64
+    let hh: i64 = rem / 3600i64
+    let mm: i64 = (rem - hh * 3600i64) / 60i64
+    let ss: i64 = rem - hh * 3600i64 - mm * 60i64
+    // civil_from_days (Howard Hinnant)
+    let z: i64 = days + 719468i64
+    let era: i64 = (if z >= 0i64 { z } else { z - 146096i64 }) / 146097i64
+    let doe: i64 = z - era * 146097i64
+    let yoe: i64 = (doe - doe / 1460i64 + doe / 36524i64 - doe / 146096i64) / 365i64
+    let y: i64 = yoe + era * 400i64
+    let doy: i64 = doe - (365i64 * yoe + yoe / 4i64 - yoe / 100i64)
+    let mp: i64 = (5i64 * doy + 2i64) / 153i64
+    let d: i64 = doy - (153i64 * mp + 2i64) / 5i64 + 1i64
+    let m: i64 = if mp < 10i64 { mp + 3i64 } else { mp - 9i64 }
+    let yy: i64 = if m <= 2i64 { y + 1i64 } else { y }
+    "${pad4(yy)}-${pad2(m)}-${pad2(d)}T${pad2(hh)}:${pad2(mm)}:${pad2(ss)}"
+}
+
+fn pad2(v: i64) -> str {
+    if v < 10i64 { "0${v}" } else { "${v}" }
+}
+
+fn pad4(v: i64) -> str {
+    if v < 10i64 { "000${v}" } else if v < 100i64 { "00${v}" } else if v < 1000i64 { "0${v}" } else { "${v}" }
+}
+
+pub fn trash_root() -> str needs { std.sys.Env } {
+    "${home_dir()}/.local/share/Trash"
+}
+
+/// Moves `path` into the freedesktop trash (files/ + info/*.trashinfo).
+pub fn trash_put(path: str) -> Trashed needs { std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
+    let root: str = trash_root()
+    let files_dir: str = join(root.clone(), "files".clone())
+    let info_dir: str = join(root.clone(), "info".clone())
+    let _ = try { std.sys.Fs.make_dir_all(files_dir.clone())? } catch { _ => () }
+    let _ = try { std.sys.Fs.make_dir_all(info_dir.clone())? } catch { _ => () }
+    let name: str = base_name(path.clone())
+    if name == "/".clone() || name == "".clone() {
+        return Trashed { ok: false, to: "".clone(), info: "".clone() }
+    }
+    let dest: str = unique_child(files_dir.clone(), name.clone())
+    let base: str = base_name(dest.clone())
+    let info_path: str = join(info_dir.clone(), "${base}.trashinfo")
+    let moved: bool = try {
+        std.sys.Fs.rename(path.clone(), dest.clone())?
+        true
+    } catch {
+        _ => false
+    }
+    if !moved {
+        // cross-device or rename refused: try copy_file then remove
+        let copied: bool = try {
+            let _ = std.sys.Fs.copy_file(path.clone(), dest.clone())?
+            true
+        } catch {
+            _ => false
+        }
+        if !copied {
+            return Trashed { ok: false, to: "".clone(), info: "".clone() }
+        }
+        let _ = try { std.sys.Fs.remove_tree(path.clone())? } catch { _ => () }
+    }
+    let body: str = "[Trash Info]\nPath=${path}\nDeletionDate=${iso_date(std.time.wall_ns())}\n"
+    let wrote: bool = try {
+        let _ = std.sys.Fs.write(info_path.clone(), std.bytes.of_str(body))?
+        true
+    } catch {
+        _ => false
+    }
+    if !wrote {
+        return Trashed { ok: false, to: "".clone(), info: "".clone() }
+    }
+    journal_append("trash\t${path}\t${dest}\t${info_path}")
+    Trashed { ok: true, to: dest, info: info_path }
+}
+
+pub fn journal_path() -> str needs { std.sys.Env } {
+    "${home_dir()}/.local/share/bloom/journal.tsv"
+}
+
+fn journal_append(line: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let _ = try { std.sys.Fs.make_dir_all("${home_dir()}/.local/share/bloom")? } catch { _ => () }
+    let p: str = journal_path()
+    let old: str = journal_read()
+    let nb: Vec<u8> = std.bytes.of_str(old.clone())
+    let lb: Vec<u8> = std.bytes.of_str("${line}\n")
+    let i: u64 = 0u64
+    while i < lb.len() { nb.push(lb.get(i) ?? 0u8); i += 1u64 }
+    let ok: bool = try {
+        let _ = std.sys.Fs.write(p.clone(), nb)?
+        true
+    } catch {
+        _ => false
+    }
+    ok
+}
+
+fn journal_read() -> str needs { std.sys.Fs, std.sys.Env } {
+    let p: str = journal_path()
+    let txt: Vec<u8> = try {
+        std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(p.clone(), 4u64 * 1024u64 * 1024u64)?)
+    } catch {
+        _ => Vec.with_capacity_u8(0u64)
+    }
+    txt.to_str() ?? "".clone()
+}
+
+fn journal_lines(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let b: [u8] = s.clone()
+    let cur: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < b.len() {
+        if b[i] == 10u8 {
+            if cur.len() > 0u64 { out.push(cur.to_str() ?? "") }
+            cur.clear()
+        } else { cur.push(b[i]) }
+        i += 1u64
+    }
+    if cur.len() > 0u64 { out.push(cur.to_str() ?? "") }
+    out
+}
+
+/// Splits a tab-separated journal line into fields ("" when missing).
+fn field(line: str, idx: u64) -> str {
+    let b: [u8] = line.clone()
+    let out: Vec<u8> = []
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < b.len() {
+        if b[i] == 9u8 {
+            if n == idx { return out.to_str() ?? "".clone() }
+            n += 1u64
+            out.clear()
+        } else if n == idx { out.push(b[i]) }
+        i += 1u64
+    }
+    if n == idx { return out.to_str() ?? "".clone() }
+    "".clone()
+}
+
+/// Undoes the last trash operation: restores the file and its original name. Returns a message.
+pub fn undo_last() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let lines: Vec<str> = journal_lines(journal_read())
+    if lines.len() == 0u64 { return "nothing to undo".clone() }
+    let last: str = lines.get(lines.len() - 1u64) ?? ""
+    let op: str = field(last.clone(), 0u64)
+    if op != "trash".clone() { return "unknown journal op: ${op}" }
+    let from: str = field(last.clone(), 1u64)
+    let to: str = field(last.clone(), 2u64)
+    let info: str = field(last.clone(), 3u64)
+    let restored: bool = try {
+        std.sys.Fs.rename(to.clone(), from.clone())?
+        true
+    } catch {
+        _ => false
+    }
+    if !restored { return "undo failed: cannot restore ${from}" }
+    let _ = try { std.sys.Fs.remove(info.clone())? } catch { _ => () }
+    // drop the last line from the journal
+    let keep: Vec<u8> = []
+    let li: u64 = 0u64
+    while li + 1u64 < lines.len() {
+        let lt: str = lines.get(li) ?? "".clone()
+        let b: Vec<u8> = std.bytes.of_str("${lt}\n")
+        let k: u64 = 0u64
+        while k < b.len() { keep.push(b.get(k) ?? 0u8); k += 1u64 }
+        li += 1u64
+    }
+    let _ = try { std.sys.Fs.write(journal_path(), keep)? } catch { _ => () }
+    "restored ${from}"
+}
+
+/// Creates a directory inside `parent`. Returns true on success.
+pub fn mkdir_in(parent: str, name: str) -> bool needs { std.sys.Fs } {
+    if name.len() == 0u64 { return false }
+    let p: str = join(parent.clone(), name.clone())
+    try {
+        std.sys.Fs.create_dir(p.clone())?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+/// Renames `name` inside `dir` to `new_name`.
+pub fn rename_in(dir: str, name: str, new_name: str) -> bool needs { std.sys.Fs } {
+    if new_name.len() == 0u64 || new_name == name { return false }
+    let a: str = join(dir.clone(), name.clone())
+    let b: str = join(dir.clone(), new_name.clone())
+    try {
+        std.sys.Fs.rename(a.clone(), b.clone())?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+/// Copies `path` into `dest_dir` (file only; directories are refused for now).
+pub fn copy_into(path: str, dest_dir: str) -> bool needs { std.sys.Fs } {
+    let name: str = base_name(path.clone())
+    let dest: str = unique_child(dest_dir.clone(), name.clone())
+    try {
+        let _ = std.sys.Fs.copy_file(path.clone(), dest.clone())?
+        true
+    } catch {
+        _ => false
+    }
+}
