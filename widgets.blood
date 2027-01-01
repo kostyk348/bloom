@@ -39,12 +39,12 @@ fn clampi(v: f32, lo: f32, hi: f32) -> f32 {
 
 /// Advance width of `txt` at `size` (no rasterization).
 pub fn text_width(fbytes: [u8], size: f32, txt: str) -> f32 {
-    let mut_face: text.font.Face = try {
-        text.font.Face.from_bytes(fbytes)?
+    let mut_face: bloom.font.Face = try {
+        bloom.font.Face.from_bytes(fbytes)?
     } catch {
         _ => return 0.0f32
     }
-    let upm: f32 = text.font.Face.metrics(mut_face).units_per_em.to_f32()
+    let upm: f32 = bloom.font.Face.metrics(mut_face).units_per_em.to_f32()
     let scale: f32 = if upm > 0.0f32 { size / upm } else { 0.01f32 }
     let tb: [u8] = txt.clone()
     let w: f32 = 0.0f32
@@ -60,8 +60,8 @@ pub fn text_width(fbytes: [u8], size: f32, txt: str) -> f32 {
             cp = ((b0 & 15u8).to_u32() << 12u32) | ((tb[i + 1u64] & 63u8).to_u32() << 6u32) | (tb[i + 2u64] & 63u8).to_u32()
             adv_bytes = 3u64
         }
-        match text.font.Face.glyph_id(mut_face, cp) {
-            .Some(gid) => { w = w + text.font.Face.advance_width(mut_face, gid).to_f32() * scale }
+        match bloom.font.Face.glyph_id(mut_face, cp) {
+            .Some(gid) => { w = w + bloom.font.Face.advance_width(mut_face, gid).to_f32() * scale }
             .None => { w = w + size * 0.5f32 }
         }
         i += adv_bytes

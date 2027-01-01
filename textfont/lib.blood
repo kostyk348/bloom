@@ -1,6 +1,6 @@
 /// TrueType and OpenType font parsing: zero-copy `Face.from_bytes`, glyph metrics,
 /// character mapping, kerning, table access and unscaled outline extraction.
-namespace text.font
+namespace bloom.font
 
 /// Maximum supported font byte length (256 MiB).
 pub const MAX_FONT_BYTES: u64 = 268_435_456

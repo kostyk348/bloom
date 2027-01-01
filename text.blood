@@ -27,7 +27,7 @@ fn sink_new() -> GlyphSink {
     GlyphSink { pts: [], starts: [], cx: 0.0f32, cy: 0.0f32 }
 }
 
-impl text.font.OutlineSink for GlyphSink {
+impl bloom.font.OutlineSink for GlyphSink {
     fn move_to(mut sink: GlyphSink, x: f32, y: f32) {
         sink.starts.push(sink.pts.len())
         sink.pts.push(Pt { x: x, y: y })
@@ -181,13 +181,13 @@ fn find_mask(s: Scene, key: u64) -> i64 {
 /// Glyph masks are cached in `s.masks` by (glyph, size) and reused across positions.
 /// Returns the advance width in pixels.
 pub fn draw_text(mut s: Scene, fbytes: [u8], x: f32, baseline: f32, size: f32, txt: str, c: Color) -> f32 {
-    let mut_face: text.font.Face = try {
-        text.font.Face.from_bytes(fbytes)?
+    let mut_face: bloom.font.Face = try {
+        bloom.font.Face.from_bytes(fbytes)?
     } catch {
         _ => return 0.0f32
     }
-    let scratch: text.font.Scratch = text.font.Scratch.new()
-    let upm: f32 = text.font.Face.metrics(mut_face).units_per_em.to_f32()
+    let scratch: bloom.font.Scratch = bloom.font.Scratch.new()
+    let upm: f32 = bloom.font.Face.metrics(mut_face).units_per_em.to_f32()
     let scale: f32 = if upm > 0.0f32 { size / upm } else { 0.01f32 }
     let tb: [u8] = txt.clone()
     let size_key: u64 = size.to_u64()
@@ -205,10 +205,10 @@ pub fn draw_text(mut s: Scene, fbytes: [u8], x: f32, baseline: f32, size: f32, t
             adv_bytes = 3u64
         }
         if cp == 10u32 { i += adv_bytes; continue }
-        let gid_opt: Option<text.font.GlyphId> = text.font.Face.glyph_id(mut_face, cp)
+        let gid_opt: Option<bloom.font.GlyphId> = bloom.font.Face.glyph_id(mut_face, cp)
         match gid_opt {
             .Some(gid) => {
-                let adv: f32 = text.font.Face.advance_width(mut_face, gid).to_f32() * scale
+                let adv: f32 = bloom.font.Face.advance_width(mut_face, gid).to_f32() * scale
                 let key: u64 = cp.to_u64() * 100000u64 + size_key
                 let found: i64 = find_mask(s, key)
                 if found >= 0i64 {
@@ -220,7 +220,7 @@ pub fn draw_text(mut s: Scene, fbytes: [u8], x: f32, baseline: f32, size: f32, t
                 } else {
                     let sink: GlyphSink = sink_new()
                     let ok: bool = try {
-                        text.font.Face.outline_into(mut_face, gid, mut scratch, mut sink)?
+                        bloom.font.Face.outline_into(mut_face, gid, mut scratch, mut sink)?
                         true
                     } catch {
                         _ => false

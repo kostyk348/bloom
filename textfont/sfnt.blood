@@ -1,5 +1,5 @@
 /// SFNT container and TrueType Collection framing, checksum verification, and face parsing.
-namespace text.font
+namespace bloom.font
 
 /// Rejects font buffer lengths larger than `MAX_FONT_BYTES`.
 priv fn check_font_len(len: u64) fails { Error } {

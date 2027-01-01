@@ -1,5 +1,5 @@
 /// TrueType `glyf` outline decoding: glyph bounds, metrics resolution, and contours.
-namespace text.font
+namespace bloom.font
 
 priv const FLAG_ON_CURVE: u8 = 0x01
 priv const FLAG_X_SHORT: u8 = 0x02

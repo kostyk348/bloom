@@ -1,7 +1,7 @@
 /// OpenType table parsers and query accessors: `head`, `maxp`, `hhea`, `hmtx`, `loca`, `cmap`
 /// (formats 0/4/6/12/13/14), `kern` (v0 format 0), `OS/2`, `name`, and `post`. `name` queries
 /// allocate an owned `str`; the other query accessors do not allocate.
-namespace text.font
+namespace bloom.font
 
 priv const MAX_KERN_SUBTABLES: u64 = 64
 
