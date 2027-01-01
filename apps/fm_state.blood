@@ -1,7 +1,7 @@
 // fm_state.blood — interactive state machine for the bloom file manager:
-// navigation (up/down/enter/back), incremental filter, hidden toggle, sort toggle,
+// navigation (up/down/enter/back), incremental filter, hidden bloom.toggle, sort bloom.toggle,
 // refresh, status messages. Keys are plain i64 codes (arrows are 1000..1003).
-namespace bloom
+namespace bloom.apps
 
 pub const K_UP: i64 = 1000i64
 pub const K_DOWN: i64 = 1001i64
@@ -90,7 +90,7 @@ pub fn parent_of(path: str) -> str {
     "/".clone()
 }
 
-/// Applies one key. Returns true when the state changed (caller should re-render).
+/// Applies one key. Returns true when the state changed (caller should re-bloom.render).
 pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
     if st.prompt_kind != 0u64 { return fm_prompt_key(mut st, k) }
     if st.filtering {
@@ -179,43 +179,43 @@ fn slice_bytes(s: str, from: u64, to: u64) -> str {
 }
 
 /// Renders the current state as a 900x560 frame.
-pub fn fm_frame(mut st: FmState, fbytes: Vec<u8>) -> Scene {
+pub fn fm_frame(mut st: FmState, fbytes: Vec<u8>) -> bloom.Scene {
     let fb: [u8] = fbytes.view_of()
-    let s: Scene = scene(900u64, 560u64)
-    let bone: Color = col(226u8, 221u8, 210u8)
-    let dim: Color = col(140u8, 152u8, 164u8)
-    rect(mut s, 0.0f32, 0.0f32, 900.0f32, 560.0f32, col(10u8, 12u8, 15u8))
-    rrect(mut s, 0.0f32, 0.0f32, 900.0f32, 44.0f32, 0.0f32, col(16u8, 21u8, 27u8))
-    rect(mut s, 0.0f32, 43.0f32, 900.0f32, 1.0f32, col(34u8, 44u8, 54u8))
-    let ui: Ui = ui_new(fbytes.clone())
+    let s: bloom.Scene = bloom.scene(900u64, 560u64)
+    let bone: bloom.Color = bloom.col(226u8, 221u8, 210u8)
+    let dim: bloom.Color = bloom.col(140u8, 152u8, 164u8)
+    bloom.rect(mut s, 0.0f32, 0.0f32, 900.0f32, 560.0f32, bloom.col(10u8, 12u8, 15u8))
+    bloom.rrect(mut s, 0.0f32, 0.0f32, 900.0f32, 44.0f32, 0.0f32, bloom.col(16u8, 21u8, 27u8))
+    bloom.rect(mut s, 0.0f32, 43.0f32, 900.0f32, 1.0f32, bloom.col(34u8, 44u8, 54u8))
+    let ui: bloom.Ui = bloom.ui_new(fbytes.clone())
     ui.mx = -1000.0f32
     ui.my = -1000.0f32
-    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 12.0f32, 15.0f32, "bloom fm · ${base_name(st.dir.clone())}".clone(), bone)
-    let _ = draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "${st.shown.len()} of ${st.all.len()} items".clone(), dim)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 12.0f32, 15.0f32, "bloom fm · ${base_name(st.dir.clone())}".clone(), bone)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "${st.shown.len()} of ${st.all.len()} items".clone(), dim)
     let caret0: u64 = st.filter.len()
-    let _res: InputRes = text_input(mut ui, mut s, 9u64, 330.0f32, 8.0f32, 280.0f32, 28.0f32, st.filter.clone(), mut caret0, 12.0f32)
-    let _ = draw_text_top(mut s, fb.clone(), 292.0f32, 14.0f32, 12.0f32, "find:".clone(), dim)
+    let _res: bloom.InputRes = bloom.text_input(mut ui, mut s, 9u64, 330.0f32, 8.0f32, 280.0f32, 28.0f32, st.filter.clone(), mut caret0, 12.0f32)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 292.0f32, 14.0f32, 12.0f32, "find:".clone(), dim)
 
-    let top: f32 = panel(mut s, fb.clone(), 12.0f32, 56.0f32, 876.0f32, 420.0f32, "FILES · ${st.dir}".clone(), 11.0f32)
+    let top: f32 = bloom.panel(mut s, fb.clone(), 12.0f32, 56.0f32, 876.0f32, 420.0f32, "FILES · ${st.dir}".clone(), 11.0f32)
     let view_h: f32 = 350.0f32
     let row_h: f32 = 30.0f32
     let content_h: f32 = st.shown.len().to_f32() * row_h
-    let off: f32 = wheel_scroll(ui, st.offset, content_h, view_h)
-    push_clip(mut s, 22.0f32, top, 850.0f32, view_h)
+    let off: f32 = bloom.wheel_scroll(ui, st.offset, content_h, view_h)
+    bloom.push_clip(mut s, 22.0f32, top, 850.0f32, view_h)
     let ri: u64 = 0u64
     while ri < st.shown.len() {
         let e: Entry = st.shown.get(ri) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
         let ry: f32 = top + ri.to_f32() * row_h - off
         let label: str = if e.is_dir { "${e.name}/" } else { e.name.clone() }
-        let _ = list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, 852.0f32, 26.0f32, label, fmt_size(e.clone()), ri == st.sel, 13.0f32)
+        let _ = bloom.list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, 852.0f32, 26.0f32, label, fmt_size(e.clone()), ri == st.sel, 13.0f32)
         ri += 1u64
     }
-    pop_clip(mut s)
-    scrollbar(mut s, 878.0f32, top, view_h, content_h, view_h, off)
+    bloom.pop_clip(mut s)
+    bloom.scrollbar(mut s, 878.0f32, top, view_h, content_h, view_h, off)
     let sel_name: str = match fm_selected(st) { .Some(e) => e.name, .None => "—".clone() }
-    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${st.shown.len()} entries · selected: ${sel_name} · sort: ${sort_label(st.sort_size)} · hidden: ${hidden_label(st.show_hidden)}".clone(), dim)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${st.shown.len()} entries · selected: ${sel_name} · sort: ${sort_label(st.sort_size)} · hidden: ${hidden_label(st.show_hidden)}".clone(), dim)
     let msg: str = if st.prompt_kind != 0u64 { "${st.prompt}█" } else if st.status.len() > 0u64 { st.status.clone() } else { "↑↓ move · Enter open · Backspace up · / filter · d trash · c copy · m move · n mkdir · R rename · u undo · h hidden · s sort · r refresh".clone() }
-    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 518.0f32, 11.0f32, msg, dim)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 518.0f32, 11.0f32, msg, dim)
     s
 }
 
@@ -225,19 +225,19 @@ fn hidden_label(v: bool) -> str { if v { "on".clone() } else { "off".clone() } }
 /// Scripted session used as a smoke test: nav → filter → open a directory.
 /// Writes fm-nav.png, fm-filter.png, fm-open.png and returns the number of frames written.
 pub fn fm_session(dir: str, fbytes: Vec<u8>) -> u64 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
-    let bg: Color = col(10u8, 12u8, 15u8)
+    let bg: bloom.Color = bloom.col(10u8, 12u8, 15u8)
     let st: FmState = fm_open(dir.clone())
     let written: u64 = 0u64
     let _ = fm_key(mut st, K_DOWN)
     let _ = fm_key(mut st, K_DOWN)
-    let s1: Scene = fm_frame(mut st, fbytes.clone())
-    written += save_png(mut s1, bg, "fm-nav.png")
+    let s1: bloom.Scene = fm_frame(mut st, fbytes.clone())
+    written += bloom.save_png(mut s1, bg, "fm-nav.png")
     // '/' then "bl"
     let _ = fm_key(mut st, 47i64)
     let _ = fm_key(mut st, 98i64)
     let _ = fm_key(mut st, 108i64)
-    let s2: Scene = fm_frame(mut st, fbytes.clone())
-    written += save_png(mut s2, bg, "fm-filter.png")
+    let s2: bloom.Scene = fm_frame(mut st, fbytes.clone())
+    written += bloom.save_png(mut s2, bg, "fm-filter.png")
     // Esc, then filter to a directory name and open it
     let _ = fm_key(mut st, 27i64)
     let _ = fm_key(mut st, 47i64)
@@ -246,8 +246,8 @@ pub fn fm_session(dir: str, fbytes: Vec<u8>) -> u64 needs { std.sys.Fs, std.sys.
     let _ = fm_key(mut st, 99i64)
     let _ = fm_key(mut st, 13i64)
     let _ = fm_key(mut st, 13i64)
-    let s3: Scene = fm_frame(mut st, fbytes.clone())
-    written += save_png(mut s3, bg, "fm-open.png")
+    let s3: bloom.Scene = fm_frame(mut st, fbytes.clone())
+    written += bloom.save_png(mut s3, bg, "fm-open.png")
     written
 }
 

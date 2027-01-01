@@ -1,5 +1,5 @@
 // fm_ops.blood — file operations for bfm: trash (freedesktop Trash 1.0), undo journal, mkdir, rename.
-namespace bloom
+namespace bloom.apps
 
 pub struct Trashed {
     ok: bool

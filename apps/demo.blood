@@ -1,8 +1,8 @@
 // demo.blood — a RIG-style dashboard rendered by bloom (headless, software rasterizer).
-namespace bloom
+namespace bloom.apps
 
 pub fn build(fbytes: [u8]) -> bloom.Scene needs { std.sys.Stdio } {
-    let s: bloom.Scene = scene(900u64, 560u64)
+    let s: bloom.Scene = bloom.scene(900u64, 560u64)
     let bg: bloom.Color = bloom.col(10u8, 12u8, 15u8)
     let steel: bloom.Color = bloom.col(18u8, 22u8, 28u8)
     let amber: bloom.Color = bloom.col(255u8, 138u8, 31u8)
@@ -53,7 +53,7 @@ pub fn build(fbytes: [u8]) -> bloom.Scene needs { std.sys.Stdio } {
     bloom.circle(mut s, gx, gy, 56.0f32, bloom.col(20u8, 26u8, 34u8))
     bloom.rstroke(mut s, gx - 56.0f32, gy - 56.0f32, 112.0f32, 112.0f32, 56.0f32, 2.0f32, amber)
 
-    // sparkline panel
+    // sparkline bloom.panel
     bloom.rrect(mut s, 40.0f32, 256.0f32, 480.0f32, 190.0f32, 14.0f32, steel)
     bloom.rstroke(mut s, 40.0f32, 256.0f32, 480.0f32, 190.0f32, 14.0f32, 1.6f32, bloom.cola(120u8, 140u8, 160u8, 70u8))
     let pts: Vec<f32> = [420.0f32, 404.0f32, 412.0f32, 380.0f32, 388.0f32, 352.0f32, 360.0f32, 330.0f32, 338.0f32, 306.0f32, 312.0f32, 292.0f32].to_vec()
@@ -68,7 +68,7 @@ pub fn build(fbytes: [u8]) -> bloom.Scene needs { std.sys.Stdio } {
         j += 1u64
     }
 
-    // toggles + slider row
+    // toggles + bloom.slider row
     let t: u64 = 0u64
     while t < 3u64 {
         let x: f32 = 40.0f32 + t.to_f32() * 150.0f32
@@ -82,7 +82,7 @@ pub fn build(fbytes: [u8]) -> bloom.Scene needs { std.sys.Stdio } {
     bloom.rrect(mut s, 520.0f32, 478.0f32, 214.0f32, 10.0f32, 5.0f32, amber)
     bloom.circle(mut s, 734.0f32, 483.0f32, 13.0f32, bone)
 
-    // hazard strip at the bottom
+    // bloom.hazard strip at the bottom
     bloom.hazard(mut s, 8.0f32, 534.0f32, 892.0f32, 18.0f32, amber, bloom.col(12u8, 14u8, 17u8))
     // text layer: TrueType outlines -> coverage masks
     let _ = bloom.draw_text(mut s, fbytes.clone(), 72.0f32, 80.0f32, 34.0f32, "BLOOM".clone(), bone)
@@ -106,8 +106,8 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         }
         let fpath: str = "/usr/share/fonts/TTF/DejaVuSans.ttf".clone()
         let fb: Vec<u8> = std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(fpath.clone(), 8u64 * 1024u64 * 1024u64)?)
-        let s: Scene = build(fb.clone())
-        let n: u64 = save_png(mut s, col(10u8, 12u8, 15u8), "demo.png")
+        let s: bloom.Scene = build(fb.clone())
+        let n: u64 = bloom.save_png(mut s, bloom.col(10u8, 12u8, 15u8), "demo.png")
         std.sys.Stdio.eprintln("bloom demo: demo.png (${n} bytes)")
         let nf: u64 = fm_main(fb.clone(), "/home/lain/.hermes/profiles/forgessa/workspace/repos/bloom".clone(), "fm.png".clone())
         let nses: u64 = fm_session("/home/lain/.hermes/profiles/forgessa/workspace/repos/bloom".clone(), fb.clone())

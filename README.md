@@ -19,7 +19,7 @@ save_png(mut s, col(10u8, 12u8, 15u8), "demo.png")
 export BLOOD_CACHE_DIR=/tmp/blood-cache   # cache must live outside the checkout
 blood pkg lock
 blood check
-blood build -o target/bloom
+blood build bloom.apps.main -o target/bloom
 ./target/bloom        # → demo.png (900×560)
 ```
 
@@ -244,3 +244,19 @@ the path and every copy/move failed — labels now live in `status`, the buffer 
 
 **Boundaries:** single selection, no overwrite dialog (a clash silently becomes `name.2`), no progress
 for large trees, no directory copy (files only).
+
+## Package split: `bloom` (lib) + `bloom.apps` (v0.11.0)
+
+The repo is now a Blood **workspace** (`workspace.blood`): the root package `bloom` is a pure library
+(core rasterizer, `text.blood`, `widgets.blood`, `textfont/`) that other packages can depend on via
+`Dep { name: "bloom", source: .Git { url: ".../bloom.git", tag: "v0.11.0" }, allow_ffi: true }`, and
+`apps/` is the separate package `bloom.apps` with the demo, the FM state machine, the `bfm` terminal host
+and the tests (20 of them). A fetched package may only declare its own namespace and may not wire
+`std.sys.Host` in its own `main`, which is exactly why the programs had to move out.
+
+```sh
+blood check                                   # workspace: lib + apps
+blood build bloom.apps.main -o target/bloom   # demo + FM + bfm
+blood test                                    # 20 tests
+sh scripts/smoke_fm.sh . && sh scripts/smoke_ops.sh
+```

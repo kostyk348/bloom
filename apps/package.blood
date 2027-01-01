@@ -1,0 +1,9 @@
+Package {
+    name: "bloom.apps"
+    version: "0.11.0"
+    entry: "bloom.apps.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "bloom", source: .Path { path: ".." } }
+    ]
+}

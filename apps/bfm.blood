@@ -1,6 +1,6 @@
 // bfm.blood — terminal host for the bloom file manager: raw TTY + ANSI frames over FmState.
 // Keys are read from fd 0 and mapped to fm_key codes; the screen is redrawn after each key.
-namespace bloom
+namespace bloom.apps
 
 fn tui_write(bytes: Vec<u8>) needs { std.os.Libc } {
     let b: [u8] = bytes.to_str() ?? ""

@@ -1,0 +1,272 @@
+// tests.blood — unit tests for the bloom rasterizer and immediate-mode widgets (no window, no font file).
+namespace bloom.apps
+
+test "bloom.scene renders RGBA8 of the right size and background colour" {
+    let s: bloom.Scene = bloom.scene(8u64, 6u64)
+    let out: Vec<u8> = bloom.render(mut s, bloom.col(10u8, 20u8, 30u8))
+    assert out.len() == 8u64 * 6u64 * 4u64
+    assert (out.get(0) ?? 0u8) == 10u8
+    assert (out.get(1) ?? 0u8) == 20u8
+    assert (out.get(2) ?? 0u8) == 30u8
+    assert (out.get(3) ?? 0u8) == 255u8
+}
+
+test "bloom.rect covers its interior and blends on the edge" {
+    let s: bloom.Scene = bloom.scene(10u64, 10u64)
+    bloom.rrect(mut s, 2.5f32, 2.5f32, 6.0f32, 6.0f32, 0.0f32, bloom.col(255u8, 0u8, 0u8))
+    let out: Vec<u8> = bloom.render(mut s, bloom.col(0u8, 0u8, 0u8))
+    // centre pixel (5,5) is fully red
+    let i: u64 = (5u64 * 10u64 + 5u64) * 4u64
+    assert (out.get(i) ?? 0u8) == 255u8
+    // outside pixel (0,0) stays black
+    assert (out.get(0) ?? 0u8) == 0u8
+    // edge pixel (2,5): partial coverage
+    let e: u64 = (5u64 * 10u64 + 2u64) * 4u64
+    let er: u8 = out.get(e) ?? 0u8
+    assert er > 0u8 && er < 255u8
+}
+
+test "bloom.ui_hit tests the rectangle" {
+    let ui: bloom.Ui = bloom.ui_new(Vec.with_capacity_u8(0u64))
+    let inside: bloom.Ui = bloom.ui_at(ui.fbytes.clone(), 50.0f32, 20.0f32, false, false)
+    assert bloom.ui_hit(inside, 40.0f32, 10.0f32, 20.0f32, 20.0f32)
+    let outside: bloom.Ui = bloom.ui_at(ui.fbytes.clone(), 100.0f32, 20.0f32, false, false)
+    assert !bloom.ui_hit(outside, 40.0f32, 10.0f32, 20.0f32, 20.0f32)
+}
+
+test "bloom.button reports a click only when the pointer is inside and clicked" {
+    let s: bloom.Scene = bloom.scene(200u64, 80u64)
+    let ui0: bloom.Ui = bloom.ui_new(Vec.with_capacity_u8(0u64))
+    let over: bloom.Ui = bloom.ui_at(ui0.fbytes.clone(), 50.0f32, 20.0f32, true, true)
+    let hit: bool = bloom.button(mut over, mut s, 1u64, 20.0f32, 10.0f32, 80.0f32, 30.0f32, "OK".clone(), 12.0f32)
+    assert hit
+    let miss: bloom.Ui = bloom.ui_at(ui0.fbytes.clone(), 150.0f32, 20.0f32, true, true)
+    let hit2: bool = bloom.button(mut miss, mut s, 1u64, 20.0f32, 10.0f32, 80.0f32, 30.0f32, "OK".clone(), 12.0f32)
+    assert !hit2
+    let quiet: bloom.Ui = bloom.ui_at(ui0.fbytes.clone(), 50.0f32, 20.0f32, false, false)
+    let hit3: bool = bloom.button(mut quiet, mut s, 1u64, 20.0f32, 10.0f32, 80.0f32, 30.0f32, "OK".clone(), 12.0f32)
+    assert !hit3
+}
+
+test "bloom.toggle flips on click and keeps state otherwise" {
+    let s: bloom.Scene = bloom.scene(120u64, 60u64)
+    let ui0: bloom.Ui = bloom.ui_new(Vec.with_capacity_u8(0u64))
+    let over: bloom.Ui = bloom.ui_at(ui0.fbytes.clone(), 30.0f32, 20.0f32, true, true)
+    let v1: bool = bloom.toggle(mut over, mut s, 7u64, 10.0f32, 10.0f32, 44.0f32, 24.0f32, false)
+    assert v1
+    let idle: bloom.Ui = bloom.ui_at(ui0.fbytes.clone(), 30.0f32, 20.0f32, false, false)
+    let v2: bool = bloom.toggle(mut idle, mut s, 7u64, 10.0f32, 10.0f32, 44.0f32, 24.0f32, true)
+    assert v2
+}
+
+test "bloom.slider follows the pointer while dragging" {
+    let s: bloom.Scene = bloom.scene(260u64, 60u64)
+    let ui0: bloom.Ui = bloom.ui_new(Vec.with_capacity_u8(0u64))
+    let down: bloom.Ui = bloom.ui_at(ui0.fbytes.clone(), 120.0f32, 20.0f32, true, true)
+    let v: f32 = bloom.slider(mut down, mut s, 9u64, 20.0f32, 10.0f32, 200.0f32, 0.2f32)
+    // (120 - 20) / 200 = 0.5
+    assert v > 0.45f32 && v < 0.55f32
+    let drag: bloom.Ui = bloom.ui_at(ui0.fbytes.clone(), 400.0f32, 20.0f32, true, false)
+    drag.active = 9u64
+    let v2: f32 = bloom.slider(mut drag, mut s, 9u64, 20.0f32, 10.0f32, 200.0f32, 0.2f32)
+    assert v2 == 1.0f32
+}
+
+test "bloom.checkbox and bloom.list_row respond to clicks" {
+    let s: bloom.Scene = bloom.scene(300u64, 120u64)
+    let ui0: bloom.Ui = bloom.ui_new(Vec.with_capacity_u8(0u64))
+    let over: bloom.Ui = bloom.ui_at(ui0.fbytes.clone(), 40.0f32, 20.0f32, true, true)
+    let c: bool = bloom.checkbox(mut over, mut s, 11u64, 20.0f32, 12.0f32, "preview".clone(), false, 12.0f32)
+    assert c
+    let over2: bloom.Ui = bloom.ui_at(ui0.fbytes.clone(), 60.0f32, 80.0f32, true, true)
+    let r: bool = bloom.list_row(mut over2, mut s, 12u64, 10.0f32, 70.0f32, 200.0f32, 28.0f32, "notes.md".clone(), "3 KB".clone(), false, 13.0f32)
+    assert r
+}
+
+test "bloom.scrollbar clamps and skips short content" {
+    let s: bloom.Scene = bloom.scene(60u64, 100u64)
+    let before: u64 = s.shapes.len()
+    bloom.scrollbar(mut s, 50.0f32, 10.0f32, 80.0f32, 80.0f32, 80.0f32, 0.0f32)
+    assert s.shapes.len() == before
+    bloom.scrollbar(mut s, 50.0f32, 10.0f32, 80.0f32, 400.0f32, 80.0f32, 999.0f32)
+    assert s.shapes.len() > before
+}
+
+test "rounded bloom.rect and bloom.circle primitives push shapes with valid bounds" {
+    let s: bloom.Scene = bloom.scene(80u64, 80u64)
+    bloom.rrect(mut s, 10.0f32, 10.0f32, 40.0f32, 20.0f32, 6.0f32, bloom.col(200u8, 100u8, 50u8))
+    bloom.circle(mut s, 40.0f32, 40.0f32, 15.0f32, bloom.col(50u8, 100u8, 200u8))
+    bloom.line(mut s, 5.0f32, 60.0f32, 70.0f32, 20.0f32, 2.0f32, bloom.col(255u8, 255u8, 255u8))
+    assert s.shapes.len() == 3u64
+    let out: Vec<u8> = bloom.render(mut s, bloom.col(0u8, 0u8, 0u8))
+    let i: u64 = (40u64 * 80u64 + 40u64) * 4u64
+    assert (out.get(i + 2u64) ?? 0u8) == 200u8
+}
+
+test "clip bloom.rect hides pixels outside the scissor" {
+    let s: bloom.Scene = bloom.scene(20u64, 20u64)
+    bloom.rect(mut s, 0.0f32, 0.0f32, 20.0f32, 20.0f32, bloom.col(255u8, 255u8, 255u8))
+    bloom.push_clip(mut s, 5.0f32, 5.0f32, 10.0f32, 10.0f32)
+    bloom.rect(mut s, 0.0f32, 0.0f32, 20.0f32, 20.0f32, bloom.col(255u8, 0u8, 0u8))
+    bloom.pop_clip(mut s)
+    let out: Vec<u8> = bloom.render(mut s, bloom.col(0u8, 0u8, 0u8))
+    let i: u64 = (2u64 * 20u64 + 2u64) * 4u64
+    assert (out.get(i) ?? 0u8) == 255u8 && (out.get(i + 1u64) ?? 0u8) == 255u8
+    let j: u64 = (10u64 * 20u64 + 10u64) * 4u64
+    assert (out.get(j) ?? 0u8) == 255u8 && (out.get(j + 1u64) ?? 0u8) == 0u8
+}
+
+test "bloom.text_input accepts typing, backspace, caret moves and Enter submit" {
+    let s: bloom.Scene = bloom.scene(300u64, 60u64)
+    let ui: bloom.Ui = bloom.ui_new(Vec.with_capacity_u8(0u64))
+    ui.focus = 5u64
+    bloom.ui_type(mut ui, 104u8)
+    bloom.ui_type(mut ui, 105u8)
+    let c0: u64 = 0u64
+    let r1: bloom.InputRes = bloom.text_input(mut ui, mut s, 5u64, 10.0f32, 10.0f32, 200.0f32, 28.0f32, "".clone(), mut c0, 12.0f32)
+    assert r1.text == "hi"
+    assert r1.caret == 2u64
+    assert !r1.submit
+    bloom.ui_end_frame(mut ui)
+    ui.k_back = true
+    let c1: u64 = 2u64
+    let r2: bloom.InputRes = bloom.text_input(mut ui, mut s, 5u64, 10.0f32, 10.0f32, 200.0f32, 28.0f32, r1.text.clone(), mut c1, 12.0f32)
+    assert r2.text == "h"
+    bloom.ui_end_frame(mut ui)
+    ui.k_left = true
+    let c2: u64 = 1u64
+    let r3: bloom.InputRes = bloom.text_input(mut ui, mut s, 5u64, 10.0f32, 10.0f32, 200.0f32, 28.0f32, r2.text.clone(), mut c2, 12.0f32)
+    assert r3.caret == 0u64
+    bloom.ui_end_frame(mut ui)
+    ui.k_enter = true
+    let c3: u64 = 0u64
+    let r4: bloom.InputRes = bloom.text_input(mut ui, mut s, 5u64, 10.0f32, 10.0f32, 200.0f32, 28.0f32, r3.text.clone(), mut c3, 12.0f32)
+    assert r4.submit
+    assert ui.focus == 0u64
+}
+
+test "tab moves focus to the next field" {
+    let s: bloom.Scene = bloom.scene(300u64, 120u64)
+    let ui: bloom.Ui = bloom.ui_new(Vec.with_capacity_u8(0u64))
+    ui.focus = 5u64
+    ui.k_tab = true
+    let c0: u64 = 0u64
+    let _r1: bloom.InputRes = bloom.text_input(mut ui, mut s, 5u64, 10.0f32, 10.0f32, 200.0f32, 28.0f32, "a".clone(), mut c0, 12.0f32)
+    assert ui.focus == 0u64
+    assert ui.tab_armed
+    bloom.ui_end_frame(mut ui)
+    let c1: u64 = 0u64
+    let _r2: bloom.InputRes = bloom.text_input(mut ui, mut s, 6u64, 10.0f32, 60.0f32, 200.0f32, 28.0f32, "b".clone(), mut c1, 12.0f32)
+    assert ui.focus == 6u64
+}
+
+test "bloom.wheel_scroll clamps and bloom.ui_end_frame clears edges" {
+    let ui: bloom.Ui = bloom.ui_new(Vec.with_capacity_u8(0u64))
+    ui.wheel = 2.0f32
+    let off: f32 = bloom.wheel_scroll(ui, 10.0f32, 400.0f32, 100.0f32)
+    assert off == 0.0f32
+    ui.wheel = -3.0f32
+    let off2: f32 = bloom.wheel_scroll(ui, 10.0f32, 400.0f32, 100.0f32)
+    assert off2 > 100.0f32 && off2 < 130.0f32
+    let off3: f32 = bloom.wheel_scroll(ui, 10.0f32, 80.0f32, 100.0f32)
+    assert off3 == 0.0f32
+    bloom.ui_end_frame(mut ui)
+    assert ui.wheel == 0.0f32
+}
+
+test "bloom.pop_clip restores the previous scissor (regression: cx1 must not become the height)" {
+    let s: bloom.Scene = bloom.scene(200u64, 100u64)
+    bloom.push_clip(mut s, 10.0f32, 10.0f32, 40.0f32, 40.0f32)
+    bloom.pop_clip(mut s)
+    assert s.cx0 == 0.0f32 && s.cy0 == 0.0f32 && s.cx1 == 200.0f32 && s.cy1 == 100.0f32
+    bloom.rect(mut s, 0.0f32, 0.0f32, 200.0f32, 100.0f32, bloom.col(255u8, 0u8, 0u8))
+    let out: Vec<u8> = bloom.render(mut s, bloom.col(0u8, 0u8, 0u8))
+    let far: u64 = (50u64 * 200u64 + 190u64) * 4u64
+    assert (out.get(far) ?? 0u8) == 255u8
+}
+
+test "fm: fmt_size, contains_ci and sort_entries" {
+    let d: Entry = Entry { name: "dir".clone(), is_dir: true, is_link: false, hidden: false, size: 0u64 }
+    assert fmt_size(d) == "dir"
+    let f1: Entry = Entry { name: "a".clone(), is_dir: false, is_link: false, hidden: false, size: 512u64 }
+    assert fmt_size(f1) == "512 B"
+    let f2: Entry = Entry { name: "b".clone(), is_dir: false, is_link: false, hidden: false, size: 5120u64 }
+    assert fmt_size(f2) == "5 KB"
+    assert contains_ci("Screenshot.PNG".clone(), "screenshot".clone())
+    assert !contains_ci("notes.md".clone(), "png".clone())
+    let v: Vec<Entry> = [Entry { name: "zeta".clone(), is_dir: false, is_link: false, hidden: false, size: 1u64 }, Entry { name: "alpha".clone(), is_dir: true, is_link: false, hidden: false, size: 0u64 }, Entry { name: "beta".clone(), is_dir: false, is_link: false, hidden: false, size: 2u64 }]
+    sort_entries(mut v)
+    assert (v.get(0) ?? f1.clone()).name == "alpha"
+    assert (v.get(1) ?? f1.clone()).name == "beta"
+    assert (v.get(2) ?? f1.clone()).name == "zeta"
+}
+
+test "fm: base_name strips trailing slashes" {
+    assert base_name("/home/lain/bloom".clone()) == "bloom"
+    assert base_name("/home/lain/bloom/".clone()) == "bloom"
+    assert base_name("/".clone()) == "/".clone()
+}
+
+test "fm state: navigation, filter, sort, open dir and parent" {
+    provide { std.sys.Host, std.os.Libc } {
+        let st: FmState = fm_open("/home/lain/.hermes/profiles/forgessa/workspace/repos/bloom".clone())
+        assert st.shown.len() > 5u64
+        assert st.sel == 0u64
+        let moved: bool = fm_key(mut st, K_DOWN)
+        assert moved && st.sel == 1u64
+        let back: bool = fm_key(mut st, K_UP)
+        assert back && st.sel == 0u64
+        let _ = fm_key(mut st, 47i64)
+        assert st.filtering
+        let _ = fm_key(mut st, 98i64)
+        assert st.filter == "b"
+        assert st.shown.len() < st.all.len()
+        let _ = fm_key(mut st, 127i64)
+        assert st.filter == ""
+        let _ = fm_key(mut st, 27i64)
+        assert !st.filtering
+        let _ = fm_key(mut st, 115i64)
+        assert st.sort_size
+        let _ = fm_key(mut st, 115i64)
+        assert !st.sort_size
+        let before: str = st.dir.clone()
+        st.sel = 0u64
+        let opened: bool = fm_key(mut st, 13i64)
+        assert opened
+        assert st.dir != before
+        assert parent_of(st.dir.clone()) == before
+        let _ = fm_key(mut st, 127i64)
+        assert st.dir == before
+        assert parent_of("/".clone()) == "/".clone()
+        assert parent_of("/a/b/c".clone()) == "/a/b"
+        assert parent_of("/a".clone()) == "/".clone()
+    }
+}
+
+test "tui helpers: clip and pad" {
+    assert tui_clip("abcdef".clone(), 3u64) == "abc"
+    assert tui_clip("ab".clone(), 5u64) == "ab"
+    assert tui_pad("ab".clone(), 5u64) == "ab   "
+    assert tui_pad("abcdef".clone(), 4u64) == "abcd"
+}
+
+test "fm_ops: iso_date, field and journal_lines" {
+    assert iso_date(0i64) == "1970-01-01T00:00:00"
+    assert iso_date(1700000000000000000i64) == "2023-11-14T22:13:20"
+    assert field("a\tb\tc".clone(), 1u64) == "b"
+    assert field("a\tb\tc".clone(), 2u64) == "c"
+    assert field("a\tb\tc".clone(), 3u64) == ""
+    let ls: Vec<str> = journal_lines("x\ny\n".clone())
+    assert ls.len() == 2u64
+    assert (ls.get(1) ?? "").clone() == "y"
+}
+
+test "fm_ops: expand_path handles ~, absolute and relative destinations" {
+    let home: str = "/home/u".clone()
+    assert expand_path("sub".clone(), "/tmp/d".clone(), home.clone()) == "/tmp/d/sub"
+    assert expand_path("/abs".clone(), "/tmp/d".clone(), home.clone()) == "/abs"
+    assert expand_path("~".clone(), "/tmp/d".clone(), home.clone()) == "/home/u"
+    assert expand_path("~/x".clone(), "/tmp/d".clone(), home.clone()) == "/home/u/x"
+    assert expand_path("y".clone(), "/".clone(), home.clone()) == "/y"
+    assert expand_path("".clone(), "/tmp/d".clone(), home.clone()) == "/tmp/d"
+}

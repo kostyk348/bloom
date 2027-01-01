@@ -1,6 +1,6 @@
 // fm.blood — real filesystem listing for the bloom file manager slice:
 // std.sys.Fs.list + lstat → Entry (name, kind, size, hidden) → sorted → rendered with widgets.
-namespace bloom
+namespace bloom.apps
 
 pub struct Entry {
     name: str
@@ -88,18 +88,18 @@ pub fn fmt_size(e: Entry) -> str {
 }
 
 /// Builds a real 900x560 file-manager frame for `path` (dir listing, selection, scroll, status).
-pub fn build_fm(fbytes: Vec<u8>, path: str, selected: u64, offset: f32, filter: str) -> Scene needs { std.sys.Fs, std.sys.Stdio } {
+pub fn build_fm(fbytes: Vec<u8>, path: str, selected: u64, offset: f32, filter: str) -> bloom.Scene needs { std.sys.Fs, std.sys.Stdio } {
     let fb: [u8] = fbytes.view_of()
-    let s: Scene = scene(900u64, 560u64)
-    let bone: Color = col(226u8, 221u8, 210u8)
-    let dim: Color = col(140u8, 152u8, 164u8)
-    rect(mut s, 0.0f32, 0.0f32, 900.0f32, 560.0f32, col(10u8, 12u8, 15u8))
-    rrect(mut s, 0.0f32, 0.0f32, 900.0f32, 44.0f32, 0.0f32, col(16u8, 21u8, 27u8))
-    rect(mut s, 0.0f32, 43.0f32, 900.0f32, 1.0f32, col(34u8, 44u8, 54u8))
-    let ui: Ui = ui_new(fbytes.clone())
+    let s: bloom.Scene = bloom.scene(900u64, 560u64)
+    let bone: bloom.Color = bloom.col(226u8, 221u8, 210u8)
+    let dim: bloom.Color = bloom.col(140u8, 152u8, 164u8)
+    bloom.rect(mut s, 0.0f32, 0.0f32, 900.0f32, 560.0f32, bloom.col(10u8, 12u8, 15u8))
+    bloom.rrect(mut s, 0.0f32, 0.0f32, 900.0f32, 44.0f32, 0.0f32, bloom.col(16u8, 21u8, 27u8))
+    bloom.rect(mut s, 0.0f32, 43.0f32, 900.0f32, 1.0f32, bloom.col(34u8, 44u8, 54u8))
+    let ui: bloom.Ui = bloom.ui_new(fbytes.clone())
     ui.mx = -1000.0f32
     ui.my = -1000.0f32
-    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 12.0f32, 15.0f32, "bloom fm · ${base_name(path.clone())}".clone(), bone)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 12.0f32, 15.0f32, "bloom fm · ${base_name(path.clone())}".clone(), bone)
 
     let all: Vec<Entry> = list_dir(path.clone())
     // filter (substring, case-insensitive ASCII)
@@ -110,36 +110,36 @@ pub fn build_fm(fbytes: Vec<u8>, path: str, selected: u64, offset: f32, filter: 
         if filter.len() == 0u64 || contains_ci(e.name.clone(), filter.clone()) { shown.push(e) }
         fi += 1u64
     }
-    let _ = draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "${shown.len()} of ${all.len()} items".clone(), dim)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "${shown.len()} of ${all.len()} items".clone(), dim)
 
     // search field with the current filter
     let caret0: u64 = filter.len()
-    let _res: InputRes = text_input(mut ui, mut s, 9u64, 330.0f32, 8.0f32, 280.0f32, 28.0f32, filter.clone(), mut caret0, 12.0f32)
-    let _ = draw_text_top(mut s, fb.clone(), 292.0f32, 14.0f32, 12.0f32, "find:".clone(), dim)
+    let _res: bloom.InputRes = bloom.text_input(mut ui, mut s, 9u64, 330.0f32, 8.0f32, 280.0f32, 28.0f32, filter.clone(), mut caret0, 12.0f32)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 292.0f32, 14.0f32, 12.0f32, "find:".clone(), dim)
 
-    // list panel
-    let top: f32 = panel(mut s, fb.clone(), 12.0f32, 56.0f32, 876.0f32, 420.0f32, "FILES · ${path}".clone(), 11.0f32)
+    // list bloom.panel
+    let top: f32 = bloom.panel(mut s, fb.clone(), 12.0f32, 56.0f32, 876.0f32, 420.0f32, "FILES · ${path}".clone(), 11.0f32)
     let view_h: f32 = 350.0f32
     let row_h: f32 = 30.0f32
     let content_h: f32 = shown.len().to_f32() * row_h
-    let off: f32 = wheel_scroll(ui, offset, content_h, view_h)
-    push_clip(mut s, 22.0f32, top, 850.0f32, view_h)
+    let off: f32 = bloom.wheel_scroll(ui, offset, content_h, view_h)
+    bloom.push_clip(mut s, 22.0f32, top, 850.0f32, view_h)
     let ri: u64 = 0u64
     while ri < shown.len() {
         let e: Entry = shown.get(ri) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
         let ry: f32 = top + ri.to_f32() * row_h - off
         let label: str = if e.is_dir { "${e.name}/" } else { e.name.clone() }
 
-        let _ = list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, 852.0f32, 26.0f32, label, fmt_size(e.clone()), ri == selected, 13.0f32)
+        let _ = bloom.list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, 852.0f32, 26.0f32, label, fmt_size(e.clone()), ri == selected, 13.0f32)
         ri += 1u64
     }
-    pop_clip(mut s)
-    scrollbar(mut s, 878.0f32, top, view_h, content_h, view_h, off)
+    bloom.pop_clip(mut s)
+    bloom.scrollbar(mut s, 878.0f32, top, view_h, content_h, view_h, off)
 
     // status bar
     let sel_name: str = if selected < shown.len() { (shown.get(selected) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }).name } else { "".clone() }
-    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${shown.len()} entries · selected: ${sel_name}".clone(), dim)
-    let _ = draw_text_top(mut s, fb.clone(), 18.0f32, 516.0f32, 11.0f32, "bloom fm 0.8.0 · real directory listing via std.sys.Fs.list + lstat".clone(), dim)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${shown.len()} entries · selected: ${sel_name}".clone(), dim)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 516.0f32, 11.0f32, "bloom fm 0.8.0 · real directory listing via std.sys.Fs.list + lstat".clone(), dim)
     s
 }
 
@@ -170,8 +170,8 @@ pub fn contains_ci(hay: str, needle: str) -> bool {
 }
 
 pub fn fm_main(fbytes: Vec<u8>, path: str, out_path: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
-    let s: Scene = build_fm(fbytes.clone(), path, 0u64, 0.0f32, "".clone())
-    save_png(mut s, col(10u8, 12u8, 15u8), out_path)
+    let s: bloom.Scene = build_fm(fbytes.clone(), path, 0u64, 0.0f32, "".clone())
+    bloom.save_png(mut s, bloom.col(10u8, 12u8, 15u8), out_path)
 }
 
 /// Last path component (for the window title).
