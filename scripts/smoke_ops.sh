@@ -21,7 +21,7 @@ OUT="$(mktemp)"
   printf '\033[B'; sleep 0.2; printf 'm'; sleep 0.2; printf 'sub'; sleep 0.2; printf '\r'; sleep 0.5; \
   printf 'R'; sleep 0.2; printf 'gamma.txt'; sleep 0.2; printf '\r'; sleep 0.5; \
   printf '\033[B'; sleep 0.2; printf 'd'; sleep 0.6; printf 'u'; sleep 0.6; \
-  printf 'q' ) | timeout 30 script -q -c "$B fm $T" /dev/null > "$OUT" 2>&1 || true
+  printf 'q' ) | timeout 30 script -q -c "stty cols 120 rows 30; $B fm $T" /dev/null > "$OUT" 2>&1 || true
 fail() { echo "FAIL: $1"; echo "  dir:"; ls -A "$T" | sed 's/^/    /'; echo "  sub:"; ls -A "$T/sub" | sed 's/^/    /'; rm -rf "$T" "$OUT"; exit 1; }
 test -d "$T/box" || fail "mkdir (n) did not create box/"
 test -f "$T/sub/alpha.txt" || fail "copy (c) did not put alpha.txt into sub/"
@@ -44,7 +44,7 @@ OUT2="$(mktemp)"
   printf 'c'; sleep 0.2; printf 'sub'; sleep 0.2; printf '\r'; sleep 0.5; printf 's'; sleep 0.5; \
   printf 'c'; sleep 0.2; printf 'sub'; sleep 0.2; printf '\r'; sleep 0.5; printf 'o'; sleep 0.5; \
   printf 'c'; sleep 0.2; printf 'sub'; sleep 0.2; printf '\r'; sleep 0.5; printf 'r'; sleep 0.5; \
-  printf 'q' ) | timeout 30 script -q -c "$B fm $C" /dev/null > "$OUT2" 2>&1 || true
+  printf 'q' ) | timeout 30 script -q -c "stty cols 120 rows 30; $B fm $C" /dev/null > "$OUT2" 2>&1 || true
 failc() { echo "FAIL(conflict): $1"; echo "  dir:"; ls -A "$C" | sed 's/^/    /'; echo "  sub:"; ls -A "$C/sub" | sed 's/^/    /'; rm -rf "$C" "$OUT2"; exit 1; }
 TXT2="$(tr -d '\000' < "$OUT2" | sed 's/\x1b\[[0-9;]*[A-Za-z]//g')"
 printf '%s\n' "$TXT2" | grep -q 'conflict:' || failc "conflict dialog prompt not shown"

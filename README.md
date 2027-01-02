@@ -19,7 +19,7 @@ line(mut s, 62.0f32, 420.0f32, 98.0f32, 404.0f32, 3.0f32, col(255u8, 138u8, 31u8
 save_png(mut s, col(10u8, 12u8, 15u8), "demo.png")
 ```
 
-<p><a href="#s01">01 / Build & run</a> · <a href="#s02">02 / Primitives</a> · <a href="#s03">03 / Demo</a> · <a href="#s04">04 / Text (v0.2.0)</a> · <a href="#s05">05 / Widgets & layout (v0.3.0)</a> · <a href="#s06">06 / Clipping, text input and scroll (v0.4.0)</a> · <a href="#s07">07 / Research: file-manager parity audit (2026-12-31)</a> · <a href="#s08">08 / Real filesystem slice (v0.5.0)</a> · <a href="#s09">09 / Interactive state machine (v0.6.0)</a> · <a href="#s10">10 / Terminal host: bfm (v0.7.0)</a> · <a href="#s11">11 / File operations: trash, undo, mkdir, rename (v0.8.0)</a> · <a href="#s12">12 / Copy / move with destination prompt (v0.9.0)</a> · <a href="#s13">13 / Package split: bloom (lib) + bloom.apps (v0.11.0)</a></p>
+<p><a href="#s01">01 / Build & run</a> · <a href="#s02">02 / Primitives</a> · <a href="#s03">03 / Demo</a> · <a href="#s04">04 / Text (v0.2.0)</a> · <a href="#s05">05 / Widgets & layout (v0.3.0)</a> · <a href="#s06">06 / Clipping, text input and scroll (v0.4.0)</a> · <a href="#s07">07 / Research: file-manager parity audit (2026-12-31)</a> · <a href="#s08">08 / Real filesystem slice (v0.5.0)</a> · <a href="#s09">09 / Interactive state machine (v0.6.0)</a> · <a href="#s10">10 / Terminal host: bfm (v0.7.0)</a> · <a href="#s11">11 / File operations: trash, undo, mkdir, rename (v0.8.0)</a> · <a href="#s12">12 / Copy / move with destination prompt (v0.9.0)</a> · <a href="#s13">13 / Package split: bloom (lib) + bloom.apps (v0.11.0)</a> · <a href="#s14">14 / Preview, multi-select, conflicts (v0.12.0)</a></p>
 
 <a name="s01"></a>
 ![01 / BLOOM — Build & run](docs/sec-01.svg)
@@ -281,6 +281,40 @@ blood build bloom.apps.main -o target/bloom   # demo + FM + bfm
 blood test                                    # 20 tests
 sh scripts/smoke_fm.sh . && sh scripts/smoke_ops.sh
 ```
+
+<a name="s14"></a>
+![14 / BLOOM — Preview, multi-select, conflicts (v0.12.0)](docs/sec-14.svg)
+
+**v0.12.0 — FM safety slice**: preview, multi-select and safe operations (TFW tree `fm-0.12`, three
+children in worktrees: `preview-module`, `selection-model`, `ops-safety`).
+
+- **Preview** (`apps/fm_preview.blood`): `preview_kind` (text/binary/dir/missing) and
+  `preview_lines(path, max_lines)` — text with byte/line limits and control-char sanitisation, hex
+  dump for binary, directory summary for dirs, message for missing; never panics on non-UTF-8
+  names; unit tests in `apps/tests_preview.blood`.
+- **Multi-select & visual mode** (`apps/fm_state.blood`): `Space` marks (and moves down), `*` marks
+  all, `U`/Esc clears, `V` visual range, `fm_marked(st)` / `fm_targets(st)` (marked or current);
+  marks are dropped for entries that disappear after refresh/filter; the frame shows `marked:N`;
+  tests in `apps/tests_multi.blood`.
+- **Safe operations** (`apps/fm_ops.blood`): conflict policy `Collide { Ask, Skip, Overwrite,
+  Rename }`, recursive directory copy/move (depth limit 24, 10 000 entries, symlinks are refused
+  not followed), batch ops over targets, undo journal and rollback for rename/copy/move (backups
+  under `~/.local/share/bloom/undo/`, `undo_last` unchanged for trash); tests in
+  `apps/tests_ops2.blood`.
+- **UI** (`apps/bfm.blood`, `apps/fm.blood`): preview panel toggled by `P`, marked rows and
+  `marked:N` counter, batch `d`/`c`/`m` over targets, conflict dialog `o` overwrite · `s` skip ·
+  `r` rename · `a` apply-to-all · Esc cancel; raster frame adds the preview strip and markers;
+  `fm.png` / `fm-*.png` regenerated.
+- **Verified**: `blood check`, `blood test` — **51 passed / 0 failed** (was 20; new files
+  `tests_multi`, `tests_preview`, `tests_ops2` + integration block in `tests.blood`),
+  `blood build bloom.apps.main -o target/bloom`, `SMOKE_FM OK`, `SMOKE_OPS OK` (copy conflict
+  dialog s/o/r; the smoke pins the pty to 120×30 so it does not depend on the caller's terminal
+  width).
+
+**Boundaries:** `R` renames one target at a time (batch rename reports `rename: one item at a
+time`); `u` undoes the last batch item (LIFO journal), not the whole batch; symlink copy/move is
+not supported; overwrite backups live in `~/.local/share/bloom/undo/` until a successful undo; no
+progress bar for very large trees yet.
 
 <!-- rig:footer -->
 <p align="center"><img src="docs/footer.svg" alt="bloom — RIG-LINK" width="100%"></p>
