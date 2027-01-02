@@ -1,6 +1,6 @@
 Package {
     name: "bloom"
-    version: "0.11.0"
+    version: "0.12.0"
     ffi: Ffi {}
     deps: [
         Dep { name: "image", source: .Blood }

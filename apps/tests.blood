@@ -270,3 +270,273 @@ test "fm_ops: expand_path handles ~, absolute and relative destinations" {
     assert expand_path("y".clone(), "/".clone(), home.clone()) == "/y"
     assert expand_path("".clone(), "/tmp/d".clone(), home.clone()) == "/tmp/d"
 }
+
+// ---- integration helpers (bloom 0.12: multi-select, conflict dialog, preview) ----
+
+fn it_clean(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove_tree(path.clone())?; true } catch { _ => false }
+}
+
+fn it_mkdir(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.make_dir_all(path.clone())?; true } catch { _ => false }
+}
+
+fn it_write(path: str, body: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.write(path.clone(), std.bytes.of_str(body.clone()))?; true } catch { _ => false }
+}
+
+fn it_write_bytes(path: str, bytes: Vec<u8>) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.write(path.clone(), bytes)?; true } catch { _ => false }
+}
+
+fn it_read(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_text(path.clone())? } catch { _ => "".clone() }
+}
+
+fn it_sel_name(st: FmState) -> str {
+    match fm_selected(st) {
+        .Some(e) => e.name,
+        .None => "".clone()
+    }
+}
+
+fn it_type(mut st: FmState, s: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let b: [u8] = s.clone()
+    let i: u64 = 0u64
+    while i < b.len() {
+        let _ = fm_key(mut st, b[i].to_i64())
+        i += 1u64
+    }
+}
+
+fn it_journal_save() -> str needs { std.sys.Fs, std.sys.Env } {
+    let jp: str = journal_path()
+    try { std.sys.Fs.read_text(jp.clone())? } catch { _ => "".clone() }
+}
+
+fn it_journal_restore(body: str) needs { std.sys.Fs, std.sys.Env } {
+    let _ = try { std.sys.Fs.make_dir_all("${home_dir()}/.local/share/bloom".clone())?; true } catch { _ => false }
+    let jp: str = journal_path()
+    let _ = try { std.sys.Fs.write(jp.clone(), std.bytes.of_str(body.clone()))?; true } catch { _ => false }
+}
+
+fn it_undo_dir() -> str needs { std.sys.Env } {
+    "${home_dir()}/.local/share/bloom/undo"
+}
+
+fn it_scenario_batch() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+        let d: str = "/tmp/bloom-int-batch".clone()
+        it_clean(d.clone())
+        it_mkdir(d.clone())
+        it_mkdir("${d}/dest".clone())
+        it_write("${d}/a.txt".clone(), "A".clone())
+        it_write("${d}/b.txt".clone(), "B".clone())
+        it_write("${d}/c.txt".clone(), "C".clone())
+        let st: FmState = fm_open(d.clone())
+        // dirs first: dest/, a.txt, b.txt, c.txt
+        assert st.shown.len() == 4u64
+        let _ = fm_key(mut st, K_DOWN)
+        assert it_sel_name(st) == "a.txt"
+        let _ = fm_key(mut st, 32i64) // mark a.txt, cursor -> b.txt
+        let _ = fm_key(mut st, 32i64) // mark b.txt, cursor -> c.txt
+        let tg: Vec<str> = fm_targets(st)
+        assert tg.len() == 2u64
+        assert (tg.get(0u64) ?? "").clone() == "a.txt"
+        assert (tg.get(1u64) ?? "").clone() == "b.txt"
+        assert fm_marked_count(st) == 2u64
+        // c → prompt copy to dir → "dest" Enter
+        let _ = fm_key(mut st, 99i64)
+        assert st.prompt_kind == 4u64
+        it_type(mut st, "dest".clone())
+        let _ = fm_key(mut st, 13i64)
+        assert st.prompt_kind == 0u64
+        assert st.status.contains("copied ".clone())
+        assert it_read("${d}/dest/a.txt".clone()) == "A"
+        assert it_read("${d}/dest/b.txt".clone()) == "B"
+        assert !path_exists("${d}/dest/c.txt".clone())
+        assert fm_marked_count(st) == 2u64
+        it_clean(d.clone())
+}
+
+fn it_scenario_conflict() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+        let d: str = "/tmp/bloom-int-conflict".clone()
+        it_clean(d.clone())
+        it_mkdir(d.clone())
+        it_mkdir("${d}/sub".clone())
+        it_write("${d}/src.txt".clone(), "NEW".clone())
+        it_write("${d}/f1.txt".clone(), "N1".clone())
+        it_write("${d}/f2.txt".clone(), "N2".clone())
+        it_write("${d}/sub/src.txt".clone(), "OLD".clone())
+        it_write("${d}/sub/f1.txt".clone(), "O1".clone())
+        it_write("${d}/sub/f2.txt".clone(), "O2".clone())
+        let st: FmState = fm_open(d.clone())
+        // shown: sub/, f1.txt, f2.txt, src.txt
+        assert st.shown.len() == 4u64
+        let _ = fm_key(mut st, K_DOWN)
+        let _ = fm_key(mut st, K_DOWN)
+        let _ = fm_key(mut st, K_DOWN)
+        assert it_sel_name(st) == "src.txt"
+        // s → skip
+        let _ = fm_key(mut st, 99i64)
+        it_type(mut st, "sub".clone())
+        let _ = fm_key(mut st, 13i64)
+        assert st.prompt_kind == 6u64
+        assert st.status.contains("conflict".clone())
+        let _ = fm_key(mut st, 115i64)
+        assert st.prompt_kind == 0u64
+        assert it_read("${d}/sub/src.txt".clone()) == "OLD"
+        assert st.status.contains("skipped".clone())
+        // r → rename (name.2)
+        let _ = fm_key(mut st, 99i64)
+        it_type(mut st, "sub".clone())
+        let _ = fm_key(mut st, 13i64)
+        assert st.prompt_kind == 6u64
+        let _ = fm_key(mut st, 114i64)
+        assert st.prompt_kind == 0u64
+        assert it_read("${d}/sub/src.txt.2".clone()) == "NEW"
+        assert it_read("${d}/sub/src.txt".clone()) == "OLD"
+        // o → overwrite, then u undo restores the original target from the backup
+        it_clean("${d}/sub/src.txt.2".clone())
+        let _ = fm_key(mut st, 99i64)
+        it_type(mut st, "sub".clone())
+        let _ = fm_key(mut st, 13i64)
+        assert st.prompt_kind == 6u64
+        let _ = fm_key(mut st, 111i64)
+        assert it_read("${d}/sub/src.txt".clone()) == "NEW"
+        assert st.status.contains("copied ".clone())
+        let _ = fm_key(mut st, 117i64)
+        assert it_read("${d}/sub/src.txt".clone()) == "OLD"
+        assert st.status.contains("undid copy".clone())
+        // Esc → cancel
+        let _ = fm_key(mut st, 99i64)
+        it_type(mut st, "sub".clone())
+        let _ = fm_key(mut st, 13i64)
+        assert st.prompt_kind == 6u64
+        let _ = fm_key(mut st, 27i64)
+        assert st.prompt_kind == 0u64
+        assert st.status == "cancelled".clone()
+        assert it_read("${d}/sub/src.txt".clone()) == "OLD"
+        // a + o → apply overwrite to all (two marked files)
+        let _ = fm_key(mut st, 103i64) // g → sub/ (index 0)
+        let _ = fm_key(mut st, K_DOWN) // f1.txt
+        assert it_sel_name(st) == "f1.txt"
+        let _ = fm_key(mut st, 32i64) // mark f1, cursor → f2
+        let _ = fm_key(mut st, 32i64) // mark f2, cursor → src
+        let tg: Vec<str> = fm_targets(st)
+        assert tg.len() == 2u64
+        assert st.marked.len() == 2u64
+        let _ = fm_key(mut st, 99i64)
+        it_type(mut st, "sub".clone())
+        let _ = fm_key(mut st, 13i64)
+        assert st.prompt_kind == 6u64
+        let _ = fm_key(mut st, 97i64) // a
+        assert st.pending_all_arm
+        assert st.status.contains("apply to all".clone())
+        let _ = fm_key(mut st, 111i64) // o for all remaining
+        assert st.prompt_kind == 0u64
+        assert !st.pending_all_arm
+        assert it_read("${d}/sub/f1.txt".clone()) == "N1"
+        assert it_read("${d}/sub/f2.txt".clone()) == "N2"
+        assert st.status.contains("2 ok".clone())
+        // m → move conflict, pick s → skip; source stays in place
+        let _ = fm_key(mut st, 85i64) // U: clear marks so only the selected entry is targeted
+        assert fm_marked_count(st) == 0u64
+        st.sel = 1u64
+        assert it_sel_name(st) == "f1.txt"
+        let _ = fm_key(mut st, 109i64)
+        it_type(mut st, "sub".clone())
+        let _ = fm_key(mut st, 13i64)
+        assert st.prompt_kind == 6u64
+        let _ = fm_key(mut st, 115i64)
+        assert st.prompt_kind == 0u64
+        assert st.status.contains("skipped".clone())
+        assert it_read("${d}/f1.txt".clone()) == "N1"
+        it_clean(d.clone())
+}
+
+fn it_scenario_rename() needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock } {
+        let d: str = "/tmp/bloom-int-rename".clone()
+        it_clean(d.clone())
+        it_mkdir(d.clone())
+        it_write("${d}/a.txt".clone(), "A".clone())
+        it_write("${d}/b.txt".clone(), "B".clone())
+        let st: FmState = fm_open(d.clone())
+        assert st.shown.len() == 2u64
+        let _ = fm_key(mut st, 82i64) // R on selected a.txt
+        assert st.prompt_kind == 3u64
+        it_type(mut st, "z.txt".clone())
+        let _ = fm_key(mut st, 13i64)
+        assert st.prompt_kind == 0u64
+        assert st.status.contains("renamed ".clone())
+        assert path_exists("${d}/z.txt".clone())
+        assert !path_exists("${d}/a.txt".clone())
+        // mark both, R must refuse
+        let _ = fm_key(mut st, 42i64) // *
+        assert fm_marked_count(st) == 2u64
+        let _ = fm_key(mut st, 82i64)
+        assert st.prompt_kind == 0u64
+        assert st.status.contains("one item at a time".clone())
+        // clear marks, rename b.txt via selection
+        let _ = fm_key(mut st, 85i64)
+        assert fm_marked_count(st) == 0u64
+        st.sel = 0u64
+        assert it_sel_name(st) == "b.txt"
+        let _ = fm_key(mut st, 82i64)
+        assert st.prompt_kind == 3u64
+        it_type(mut st, "w.txt".clone())
+        let _ = fm_key(mut st, 13i64)
+        assert path_exists("${d}/w.txt".clone())
+        assert !path_exists("${d}/b.txt".clone())
+        it_clean(d.clone())
+}
+
+test "integration: multi-select batch ops, conflict dialog, rename" {
+    provide { std.sys.Host, std.os.Libc } {
+        let jb: str = it_journal_save()
+        let had_undo: bool = path_exists(it_undo_dir())
+        it_scenario_batch()
+        it_scenario_conflict()
+        it_scenario_rename()
+        it_journal_restore(jb)
+        if !had_undo { it_clean(it_undo_dir()) }
+    }
+}
+
+test "integration: preview panel in the raster frame and in the host rows (P/p)" {
+    provide { std.sys.Host, std.os.Libc } {
+        let d: str = "/tmp/bloom-int-preview".clone()
+        it_clean(d.clone())
+        it_mkdir(d.clone())
+        let bin: Vec<u8> = [137u8, 80u8, 78u8, 71u8, 0u8, 1u8, 2u8, 3u8]
+        it_write_bytes("${d}/data.bin".clone(), bin)
+        it_write("${d}/hello.txt".clone(), "hello preview\nsecond line\n".clone())
+        let st: FmState = fm_open(d.clone())
+        // sorted: data.bin, hello.txt
+        assert st.shown.len() == 2u64
+        let fb: Vec<u8> = Vec.with_capacity_u8(0u64)
+        assert !st.preview
+        let s0: bloom.Scene = fm_frame(mut st, fb.clone())
+        let n0: u64 = s0.shapes.len()
+        let _ = fm_key(mut st, 112i64) // p
+        assert st.preview
+        assert st.status == "preview: on".clone()
+        let s1: bloom.Scene = fm_frame(mut st, fb.clone())
+        assert s1.shapes.len() > n0
+        let rb: Vec<str> = tui_preview_rows(st.clone(), 5u64)
+        assert rb.len() == 5u64
+        assert (rb.get(0u64) ?? "").contains("PREVIEW".clone())
+        assert (rb.get(0u64) ?? "").contains("binary".clone())
+        assert (rb.get(1u64) ?? "").contains("00000000".clone())
+        let _ = fm_key(mut st, K_DOWN) // hello.txt
+        assert it_sel_name(st) == "hello.txt"
+        let rt: Vec<str> = tui_preview_rows(st.clone(), 5u64)
+        assert rt.len() == 5u64
+        assert (rt.get(0u64) ?? "").contains("text".clone())
+        assert (rt.get(1u64) ?? "").contains("hello preview".clone())
+        let _ = fm_key(mut st, 80i64) // P toggles off
+        assert !st.preview
+        let roff: Vec<str> = tui_preview_rows(st.clone(), 5u64)
+        assert roff.len() == 0u64
+        it_clean(d.clone())
+    }
+}

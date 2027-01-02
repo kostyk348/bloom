@@ -87,8 +87,18 @@ pub fn fmt_size(e: Entry) -> str {
     "${gb} GB"
 }
 
-/// Builds a real 900x560 file-manager frame for `path` (dir listing, selection, scroll, status).
-pub fn build_fm(fbytes: Vec<u8>, path: str, selected: u64, offset: f32, filter: str) -> bloom.Scene needs { std.sys.Fs, std.sys.Stdio } {
+fn fm_name_in(v: Vec<str>, s: str) -> bool {
+    let i: u64 = 0u64
+    while i < v.len() {
+        if (v.get(i) ?? "").clone() == s { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// Builds a real 900x560 file-manager frame for `path` (dir listing, selection, scroll, status,
+/// marks and an optional right-hand preview panel).
+pub fn build_fm(fbytes: Vec<u8>, path: str, selected: u64, offset: f32, filter: str, marked: Vec<str>, preview: bool) -> bloom.Scene needs { std.sys.Fs, std.sys.Stdio } {
     let fb: [u8] = fbytes.view_of()
     let s: bloom.Scene = bloom.scene(900u64, 560u64)
     let bone: bloom.Color = bloom.col(226u8, 221u8, 210u8)
@@ -110,36 +120,59 @@ pub fn build_fm(fbytes: Vec<u8>, path: str, selected: u64, offset: f32, filter: 
         if filter.len() == 0u64 || contains_ci(e.name.clone(), filter.clone()) { shown.push(e) }
         fi += 1u64
     }
-    let _ = bloom.draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "${shown.len()} of ${all.len()} items".clone(), dim)
+    let mc: u64 = marked.len()
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "${shown.len()} of ${all.len()} items · marked:${mc}".clone(), dim)
 
     // search field with the current filter
     let caret0: u64 = filter.len()
     let _res: bloom.InputRes = bloom.text_input(mut ui, mut s, 9u64, 330.0f32, 8.0f32, 280.0f32, 28.0f32, filter.clone(), mut caret0, 12.0f32)
     let _ = bloom.draw_text_top(mut s, fb.clone(), 292.0f32, 14.0f32, 12.0f32, "find:".clone(), dim)
 
+    let list_w: f32 = if preview { 534.0f32 } else { 876.0f32 }
+    let rows_w: f32 = list_w - 24.0f32
     // list bloom.panel
-    let top: f32 = bloom.panel(mut s, fb.clone(), 12.0f32, 56.0f32, 876.0f32, 420.0f32, "FILES · ${path}".clone(), 11.0f32)
+    let top: f32 = bloom.panel(mut s, fb.clone(), 12.0f32, 56.0f32, list_w, 420.0f32, "FILES · ${path}".clone(), 11.0f32)
     let view_h: f32 = 350.0f32
     let row_h: f32 = 30.0f32
     let content_h: f32 = shown.len().to_f32() * row_h
     let off: f32 = bloom.wheel_scroll(ui, offset, content_h, view_h)
-    bloom.push_clip(mut s, 22.0f32, top, 850.0f32, view_h)
+    bloom.push_clip(mut s, 22.0f32, top, rows_w, view_h)
     let ri: u64 = 0u64
     while ri < shown.len() {
         let e: Entry = shown.get(ri) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
         let ry: f32 = top + ri.to_f32() * row_h - off
-        let label: str = if e.is_dir { "${e.name}/" } else { e.name.clone() }
-
-        let _ = bloom.list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, 852.0f32, 26.0f32, label, fmt_size(e.clone()), ri == selected, 13.0f32)
+        let label0: str = if e.is_dir { "${e.name}/" } else { e.name.clone() }
+        let label: str = if fm_name_in(marked.clone(), e.name.clone()) { "* ${label0}" } else { "  ${label0}" }
+        let _ = bloom.list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, rows_w, 26.0f32, label, fmt_size(e.clone()), ri == selected, 13.0f32)
         ri += 1u64
     }
     bloom.pop_clip(mut s)
-    bloom.scrollbar(mut s, 878.0f32, top, view_h, content_h, view_h, off)
+    bloom.scrollbar(mut s, 12.0f32 + list_w - 10.0f32, top, view_h, content_h, view_h, off)
+
+    let sel_name: str = if selected < shown.len() { (shown.get(selected) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }).name } else { "".clone() }
+    if preview {
+        let sel_path: str = if sel_name.len() == 0u64 { "".clone() } else { if path == "/".clone() { "/${sel_name}" } else { "${path}/${sel_name}" } }
+        let kind: str = if sel_path.len() == 0u64 { "none".clone() } else { preview_kind(sel_path.clone()) }
+        let ptop: f32 = bloom.panel(mut s, fb.clone(), 552.0f32, 56.0f32, 336.0f32, 420.0f32, "PREVIEW · ${kind}".clone(), 11.0f32)
+        if sel_path.len() == 0u64 {
+            let _ = bloom.draw_text_top(mut s, fb.clone(), 566.0f32, ptop + 4.0f32, 11.0f32, "(no selection)".clone(), dim)
+        } else {
+            let plines: Vec<str> = preview_lines(sel_path.clone(), 16u64)
+            let pi: u64 = 0u64
+            while pi < plines.len() && pi < 16u64 {
+                let pl: str = plines.get(pi) ?? "".clone()
+                let py: f32 = ptop + 4.0f32 + pi.to_f32() * 18.0f32
+                if py + 12.0f32 < 466.0f32 {
+                    let _ = bloom.draw_text_top(mut s, fb.clone(), 566.0f32, py, 10.0f32, clip_bytes(pl.clone(), 56u64), dim)
+                }
+                pi += 1u64
+            }
+        }
+    }
 
     // status bar
-    let sel_name: str = if selected < shown.len() { (shown.get(selected) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }).name } else { "".clone() }
-    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${shown.len()} entries · selected: ${sel_name}".clone(), dim)
-    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 516.0f32, 11.0f32, "bloom fm 0.8.0 · real directory listing via std.sys.Fs.list + lstat".clone(), dim)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${shown.len()} entries · selected: ${sel_name} · marked:${mc}".clone(), dim)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 516.0f32, 11.0f32, "bloom fm 0.12.0 · listing via std.sys.Fs.list + lstat · marks + preview panel".clone(), dim)
     s
 }
 
@@ -170,7 +203,23 @@ pub fn contains_ci(hay: str, needle: str) -> bool {
 }
 
 pub fn fm_main(fbytes: Vec<u8>, path: str, out_path: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
-    let s: bloom.Scene = build_fm(fbytes.clone(), path, 0u64, 0.0f32, "".clone())
+    // Pick the first visible file as the preview target and mark the first two files so the
+    // generated fm.png demonstrates both the preview panel and the multi-select markers.
+    let all: Vec<Entry> = list_dir(path.clone())
+    let marked: Vec<str> = []
+    let sel: u64 = 0u64
+    let picked: bool = false
+    let i: u64 = 0u64
+    while i < all.len() {
+        let e: Entry = all.get(i) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+        let vis: bool = e.name.len() > 0u64 && !e.name.starts_with(".".clone())
+        if !e.is_dir && vis {
+            if !picked { sel = i; picked = true }
+            if marked.len() < 2u64 { marked.push(e.name.clone()) }
+        }
+        i += 1u64
+    }
+    let s: bloom.Scene = build_fm(fbytes.clone(), path, sel, 0.0f32, "".clone(), marked, true)
     bloom.save_png(mut s, bloom.col(10u8, 12u8, 15u8), out_path)
 }
 
