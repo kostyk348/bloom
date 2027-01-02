@@ -21,18 +21,45 @@ pub struct FmState {
     status: str
     prompt_kind: u64
     prompt: str
+    marked: Vec<str>
+    visual: bool
+    v_anchor: u64
+    preview: bool
+    pending_op: u64
+    pending_paths: Vec<str>
+    pending_dest: str
+    pending_idx: u64
+    pending_policy: u64
+    pending_all_arm: bool
+    pending_ok: u64
+    pending_skip: u64
+    pending_fail: u64
 }
 
 pub fn fm_open(path: str) -> FmState needs { std.sys.Fs, std.sys.Stdio } {
-    let st: FmState = FmState { dir: path.clone(), all: [], shown: [], sel: 0u64, offset: 0.0f32, filter: "".clone(), filtering: false, show_hidden: false, sort_size: false, status: "".clone(), prompt_kind: 0u64, prompt: "".clone() }
+    let st: FmState = FmState { dir: path.clone(), all: [], shown: [], sel: 0u64, offset: 0.0f32, filter: "".clone(), filtering: false, show_hidden: false, sort_size: false, status: "".clone(), prompt_kind: 0u64, prompt: "".clone(), marked: [], visual: false, v_anchor: 0u64, preview: false, pending_op: 0u64, pending_paths: [], pending_dest: "".clone(), pending_idx: 0u64, pending_policy: 0u64, pending_all_arm: false, pending_ok: 0u64, pending_skip: 0u64, pending_fail: 0u64 }
     fm_refresh(mut st)
     st
+}
+
+/// Full path from the current directory and an entry name.
+fn fm_child_path(dir: str, name: str) -> str {
+    if dir == "/".clone() { "/${name}" } else { "${dir}/${name}" }
 }
 
 /// Re-reads the directory and re-applies the filter.
 pub fn fm_refresh(mut st: FmState) needs { std.sys.Fs, std.sys.Stdio } {
     st.all = list_dir(st.dir.clone())
     fm_refilter(mut st)
+}
+
+fn str_in(v: Vec<str>, s: str) -> bool {
+    let i: u64 = 0u64
+    while i < v.len() {
+        if (v.get(i) ?? "").clone() == s { return true }
+        i += 1u64
+    }
+    false
 }
 
 fn fm_refilter(mut st: FmState) {
@@ -47,6 +74,68 @@ fn fm_refilter(mut st: FmState) {
     }
     if st.sort_size { sort_by_size(mut st.shown) }
     if st.sel >= st.shown.len() { st.sel = if st.shown.len() > 0u64 { st.shown.len() - 1u64 } else { 0u64 } }
+    // drop marks that are no longer shown, reorder to shown order, dedupe
+    if st.marked.len() > 0u64 {
+        let old: Vec<str> = st.marked.clone()
+        let nm: Vec<str> = []
+        let mi: u64 = 0u64
+        while mi < st.shown.len() {
+            let me: Entry = st.shown.get(mi) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+            if str_in(old.clone(), me.name.clone()) && !str_in(nm.clone(), me.name.clone()) { nm.push(me.name.clone()) }
+            mi += 1u64
+        }
+        st.marked = nm
+    }
+    if st.shown.len() == 0u64 {
+        st.v_anchor = 0u64
+    } else if st.v_anchor >= st.shown.len() {
+        st.v_anchor = st.shown.len() - 1u64
+    }
+}
+
+/// Replaces `marked` with the visual range [min(v_anchor, sel)..=max(...)] over `shown`.
+fn fm_apply_visual(mut st: FmState) {
+    if !st.visual { return }
+    st.marked = []
+    if st.shown.len() == 0u64 { return }
+    let sa: u64 = if st.v_anchor < st.shown.len() { st.v_anchor } else { st.shown.len() - 1u64 }
+    let sb: u64 = if st.sel < st.shown.len() { st.sel } else { st.shown.len() - 1u64 }
+    let lo: u64 = if sa < sb { sa } else { sb }
+    let hi: u64 = if sa < sb { sb } else { sa }
+    let i: u64 = lo
+    while i <= hi && i < st.shown.len() {
+        let e: Entry = st.shown.get(i) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+        if !str_in(st.marked.clone(), e.name.clone()) { st.marked.push(e.name.clone()) }
+        i += 1u64
+    }
+}
+
+/// Marks of the current directory that are present in `shown`, in `shown` order, no duplicates.
+pub fn fm_marked(st: FmState) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < st.shown.len() {
+        let e: Entry = st.shown.get(i) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+        if str_in(st.marked.clone(), e.name.clone()) && !str_in(out.clone(), e.name.clone()) { out.push(e.name.clone()) }
+        i += 1u64
+    }
+    out
+}
+
+/// Names the caller should act on: marked set, else the selected entry, else empty.
+pub fn fm_targets(st: FmState) -> Vec<str> {
+    let m: Vec<str> = fm_marked(st)
+    if m.len() > 0u64 { return m }
+    let out: Vec<str> = []
+    match fm_selected(st) {
+        .Some(e) => { out.push(e.name.clone()) }
+        .None => ()
+    }
+    out
+}
+
+pub fn fm_marked_count(st: FmState) -> u64 {
+    fm_marked(st).len()
 }
 
 fn sort_by_size(mut v: Vec<Entry>) {
@@ -92,6 +181,7 @@ pub fn parent_of(path: str) -> str {
 
 /// Applies one key. Returns true when the state changed (caller should re-bloom.render).
 pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    if st.prompt_kind == 6u64 { return fm_conflict_key(mut st, k) }
     if st.prompt_kind != 0u64 { return fm_prompt_key(mut st, k) }
     if st.filtering {
         if k == 27i64 {
@@ -116,11 +206,68 @@ pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio
         return false
     }
     if k == K_UP {
-        if st.sel > 0u64 { st.sel -= 1u64; return true }
+        if st.sel > 0u64 { st.sel -= 1u64; fm_apply_visual(mut st); return true }
         return false
     }
     if k == K_DOWN {
-        if st.sel + 1u64 < st.shown.len() { st.sel += 1u64; return true }
+        if st.sel + 1u64 < st.shown.len() { st.sel += 1u64; fm_apply_visual(mut st); return true }
+        return false
+    }
+    if k == 32i64 {
+        let did: bool = false
+        if st.visual { st.visual = false; did = true }
+        if st.shown.len() > 0u64 {
+            let cur: str = match fm_selected(st) { .Some(e) => e.name, .None => "".clone() }
+            if cur.len() > 0u64 {
+                if str_in(st.marked.clone(), cur.clone()) {
+                    let keep: Vec<str> = []
+                    let mi: u64 = 0u64
+                    while mi < st.marked.len() {
+                        let nm: str = st.marked.get(mi) ?? "".clone()
+                        if nm.clone() != cur { keep.push(nm) }
+                        mi += 1u64
+                    }
+                    st.marked = keep
+                } else {
+                    st.marked.push(cur.clone())
+                }
+                did = true
+            }
+            if st.sel + 1u64 < st.shown.len() { st.sel += 1u64; did = true }
+        }
+        return did
+    }
+    if k == 42i64 {
+        let i: u64 = 0u64
+        while i < st.shown.len() {
+            let me: Entry = st.shown.get(i) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+            if !str_in(st.marked.clone(), me.name.clone()) { st.marked.push(me.name.clone()) }
+            i += 1u64
+        }
+        return true
+    }
+    if k == 85i64 {
+        let had: bool = st.marked.len() > 0u64 || st.visual
+        st.marked = []
+        st.visual = false
+        return had
+    }
+    if k == 86i64 {
+        if st.visual {
+            st.visual = false
+            return true
+        }
+        st.visual = true
+        st.v_anchor = st.sel
+        fm_apply_visual(mut st)
+        return true
+    }
+    if k == 27i64 {
+        if st.visual || st.marked.len() > 0u64 {
+            st.marked = []
+            st.visual = false
+            return true
+        }
         return false
     }
     if k == 13i64 || k == 10i64 || k == K_RIGHT {
@@ -132,6 +279,9 @@ pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio
                     st.sel = 0u64
                     st.offset = 0.0f32
                     st.filter = "".clone()
+                    st.marked = []
+                    st.visual = false
+                    st.v_anchor = 0u64
                     st.status = "opened ${e.name}".clone()
                     fm_refresh(mut st)
                     return true
@@ -149,6 +299,9 @@ pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio
             st.sel = 0u64
             st.offset = 0.0f32
             st.filter = "".clone()
+            st.marked = []
+            st.visual = false
+            st.v_anchor = 0u64
             fm_refresh(mut st)
             st.status = "up: ${st.dir}".clone()
             return true
@@ -159,14 +312,23 @@ pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio
     if k == 100i64 { return fm_do_trash(mut st) }
     if k == 117i64 { st.status = undo_last(); fm_refresh(mut st); return true }
     if k == 110i64 { st.prompt_kind = 2u64; st.prompt = "".clone(); st.status = "new dir name (Enter to create, Esc to cancel)".clone(); return true }
-    if k == 82i64 { st.prompt_kind = 3u64; st.prompt = "".clone(); st.status = "rename to (Enter to apply, Esc to cancel)".clone(); return true }
+    if k == 82i64 {
+        let rt: Vec<str> = fm_targets(st)
+        if rt.len() == 0u64 { st.status = "rename: nothing selected".clone(); return true }
+        if rt.len() > 1u64 { st.status = "rename: one item at a time (${rt.len()} targets)".clone(); return true }
+        st.prompt_kind = 3u64
+        st.prompt = "".clone()
+        st.status = "rename to (Enter to apply, Esc to cancel)".clone()
+        return true
+    }
     if k == 99i64 { st.prompt_kind = 4u64; st.prompt = "".clone(); st.status = "copy to dir (Enter, Esc to cancel): ".clone(); return true }
     if k == 109i64 { st.prompt_kind = 5u64; st.prompt = "".clone(); st.status = "move to dir (Enter, Esc to cancel): ".clone(); return true }
+    if k == 112i64 || k == 80i64 { st.preview = !st.preview; st.status = if st.preview { "preview: on".clone() } else { "preview: off".clone() }; return true }
     if k == 104i64 { st.show_hidden = !st.show_hidden; fm_refilter(mut st); st.status = if st.show_hidden { "hidden: shown" } else { "hidden: off" }; return true }
     if k == 115i64 { st.sort_size = !st.sort_size; fm_refilter(mut st); st.status = if st.sort_size { "sort: size" } else { "sort: name" }; return true }
     if k == 114i64 { fm_refresh(mut st); st.status = "refreshed".clone(); return true }
-    if k == 103i64 { st.sel = 0u64; return true }
-    if k == 71i64 { if st.shown.len() > 0u64 { st.sel = st.shown.len() - 1u64 }; return true }
+    if k == 103i64 { st.sel = 0u64; fm_apply_visual(mut st); return true }
+    if k == 71i64 { if st.shown.len() > 0u64 { st.sel = st.shown.len() - 1u64 }; fm_apply_visual(mut st); return true }
     false
 }
 
@@ -179,7 +341,7 @@ fn slice_bytes(s: str, from: u64, to: u64) -> str {
 }
 
 /// Renders the current state as a 900x560 frame.
-pub fn fm_frame(mut st: FmState, fbytes: Vec<u8>) -> bloom.Scene {
+pub fn fm_frame(mut st: FmState, fbytes: Vec<u8>) -> bloom.Scene needs { std.sys.Fs } {
     let fb: [u8] = fbytes.view_of()
     let s: bloom.Scene = bloom.scene(900u64, 560u64)
     let bone: bloom.Color = bloom.col(226u8, 221u8, 210u8)
@@ -191,30 +353,53 @@ pub fn fm_frame(mut st: FmState, fbytes: Vec<u8>) -> bloom.Scene {
     ui.mx = -1000.0f32
     ui.my = -1000.0f32
     let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 12.0f32, 15.0f32, "bloom fm · ${base_name(st.dir.clone())}".clone(), bone)
-    let _ = bloom.draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "${st.shown.len()} of ${st.all.len()} items".clone(), dim)
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 640.0f32, 14.0f32, 12.0f32, "${st.shown.len()} of ${st.all.len()} items · marked:${fm_marked_count(st)}".clone(), dim)
     let caret0: u64 = st.filter.len()
     let _res: bloom.InputRes = bloom.text_input(mut ui, mut s, 9u64, 330.0f32, 8.0f32, 280.0f32, 28.0f32, st.filter.clone(), mut caret0, 12.0f32)
     let _ = bloom.draw_text_top(mut s, fb.clone(), 292.0f32, 14.0f32, 12.0f32, "find:".clone(), dim)
 
-    let top: f32 = bloom.panel(mut s, fb.clone(), 12.0f32, 56.0f32, 876.0f32, 420.0f32, "FILES · ${st.dir}".clone(), 11.0f32)
+    let show_prev: bool = st.preview
+    let list_w: f32 = if show_prev { 534.0f32 } else { 876.0f32 }
+    let rows_w: f32 = list_w - 24.0f32
+    let top: f32 = bloom.panel(mut s, fb.clone(), 12.0f32, 56.0f32, list_w, 420.0f32, "FILES · ${st.dir}".clone(), 11.0f32)
     let view_h: f32 = 350.0f32
     let row_h: f32 = 30.0f32
     let content_h: f32 = st.shown.len().to_f32() * row_h
     let off: f32 = bloom.wheel_scroll(ui, st.offset, content_h, view_h)
-    bloom.push_clip(mut s, 22.0f32, top, 850.0f32, view_h)
+    bloom.push_clip(mut s, 22.0f32, top, rows_w, view_h)
     let ri: u64 = 0u64
     while ri < st.shown.len() {
         let e: Entry = st.shown.get(ri) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
         let ry: f32 = top + ri.to_f32() * row_h - off
         let label: str = if e.is_dir { "${e.name}/" } else { e.name.clone() }
-        let _ = bloom.list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, 852.0f32, 26.0f32, label, fmt_size(e.clone()), ri == st.sel, 13.0f32)
+        let base_label: str = if str_in(st.marked.clone(), e.name.clone()) { "* ${label}" } else { "  ${label}" }
+        let _ = bloom.list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, rows_w, 26.0f32, base_label, fmt_size(e.clone()), ri == st.sel, 13.0f32)
         ri += 1u64
     }
     bloom.pop_clip(mut s)
-    bloom.scrollbar(mut s, 878.0f32, top, view_h, content_h, view_h, off)
+    bloom.scrollbar(mut s, 12.0f32 + list_w - 10.0f32, top, view_h, content_h, view_h, off)
+    if show_prev {
+        let sel_path: str = fm_sel_path(st)
+        let kind: str = if sel_path.len() == 0u64 { "none".clone() } else { preview_kind(sel_path.clone()) }
+        let ptop: f32 = bloom.panel(mut s, fb.clone(), 552.0f32, 56.0f32, 336.0f32, 420.0f32, "PREVIEW · ${kind}".clone(), 11.0f32)
+        if sel_path.len() == 0u64 {
+            let _ = bloom.draw_text_top(mut s, fb.clone(), 566.0f32, ptop + 4.0f32, 11.0f32, "(no selection)".clone(), dim)
+        } else {
+            let plines: Vec<str> = preview_lines(sel_path.clone(), 16u64)
+            let pi: u64 = 0u64
+            while pi < plines.len() && pi < 16u64 {
+                let pl: str = plines.get(pi) ?? "".clone()
+                let py: f32 = ptop + 4.0f32 + pi.to_f32() * 18.0f32
+                if py + 12.0f32 < 466.0f32 {
+                    let _ = bloom.draw_text_top(mut s, fb.clone(), 566.0f32, py, 10.0f32, clip_bytes(pl.clone(), 56u64), dim)
+                }
+                pi += 1u64
+            }
+        }
+    }
     let sel_name: str = match fm_selected(st) { .Some(e) => e.name, .None => "—".clone() }
-    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${st.shown.len()} entries · selected: ${sel_name} · sort: ${sort_label(st.sort_size)} · hidden: ${hidden_label(st.show_hidden)}".clone(), dim)
-    let msg: str = if st.prompt_kind != 0u64 { "${st.prompt}█" } else if st.status.len() > 0u64 { st.status.clone() } else { "↑↓ move · Enter open · Backspace up · / filter · d trash · c copy · m move · n mkdir · R rename · u undo · h hidden · s sort · r refresh".clone() }
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${st.shown.len()} entries · selected: ${sel_name} · sort: ${sort_label(st.sort_size)} · hidden: ${hidden_label(st.show_hidden)} · marked:${fm_marked_count(st)}".clone(), dim)
+    let msg: str = if st.prompt_kind != 0u64 { "${st.prompt}█" } else if st.status.len() > 0u64 { st.status.clone() } else { "Space mark · V visual · * all · U clear · P preview · ↑↓ move · Enter open · Backspace up · / filter · d trash · c copy · m move · n mkdir · R rename · u undo · h hidden · s sort · r refresh".clone() }
     let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 518.0f32, 11.0f32, msg, dim)
     s
 }
@@ -272,7 +457,8 @@ fn fm_prompt_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.St
             return true
         }
         if pk == 3u64 {
-            let old: str = match fm_selected(st) { .Some(e) => e.name, .None => "".clone() }
+            let tg: Vec<str> = fm_targets(st)
+            let old: str = tg.get(0u64) ?? "".clone()
             if old.len() == 0u64 { st.status = "rename: nothing selected".clone(); return true }
             let ok2: bool = rename_in(st.dir.clone(), old.clone(), text.clone())
             st.status = if ok2 { "renamed ${old} → ${text}" } else { "rename failed: ${old}" }
@@ -280,13 +466,7 @@ fn fm_prompt_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.St
             return true
         }
         if pk == 4u64 || pk == 5u64 {
-            let src: str = fm_sel_path(st)
-            if src.len() == 0u64 { st.status = "nothing selected".clone(); return true }
-            let dest_dir: str = expand_path(text.clone(), st.dir.clone(), home_dir())
-            let okc: bool = if pk == 4u64 { copy_into(src.clone(), dest_dir.clone()) } else { move_into(src.clone(), dest_dir.clone()) }
-            let verb: str = if pk == 4u64 { "copied" } else { "moved" }
-            st.status = if okc { "${verb} ${src} → ${dest_dir}" } else { "${verb} failed: ${src}" }
-            fm_refresh(mut st)
+            fm_start_batch(mut st, if pk == 4u64 { 1u64 } else { 2u64 }, text.clone())
             return true
         }
         return true
@@ -307,16 +487,165 @@ pub fn fm_sel_path(st: FmState) -> str {
     }
 }
 
-/// Trash the selected entry (`d`). Returns a status message.
-fn fm_do_trash(mut st: FmState) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
-    let p: str = fm_sel_path(st)
-    if p.len() == 0u64 { st.status = "trash: nothing selected".clone(); return true }
-    let t: Trashed = trash_put(p.clone())
-    if t.ok {
-        st.status = "trashed ${p} → ${t.to}"
-        fm_refresh(mut st)
+fn fm_collide(v: u64) -> Collide {
+    if v == 1u64 { return Collide.Skip }
+    if v == 2u64 { return Collide.Overwrite }
+    if v == 3u64 { return Collide.Rename }
+    Collide.Ask
+}
+
+fn fm_reset_pending(mut st: FmState) {
+    st.pending_op = 0u64
+    st.pending_paths = []
+    st.pending_dest = "".clone()
+    st.pending_idx = 0u64
+    st.pending_policy = 0u64
+    st.pending_all_arm = false
+    st.pending_ok = 0u64
+    st.pending_skip = 0u64
+    st.pending_fail = 0u64
+}
+
+fn fm_account(mut st: FmState, r: OpResult) {
+    if r.code == "done".clone() {
+        st.pending_ok += 1u64
+    } else if r.code == "skipped".clone() || r.code == "exists".clone() {
+        st.pending_skip += 1u64
     } else {
-        st.status = "trash failed: ${p}".clone()
+        st.pending_fail += 1u64
     }
+}
+
+fn fm_pending_call(op: u64, dest_dir: str, src: str, pol: Collide) -> OpResult needs { std.sys.Fs, std.sys.Env } {
+    if op == 1u64 {
+        copy_one(src.clone(), dest_dir.clone(), pol)
+    } else {
+        move_one(src.clone(), dest_dir, pol)
+    }
+}
+
+/// Runs the pending batch from `pending_idx`. On the first collision with policy Ask it opens the
+/// conflict dialog (prompt_kind 6) and returns; otherwise finishes and refreshes the listing.
+fn fm_run_batch(mut st: FmState) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    while st.pending_idx < st.pending_paths.len() {
+        let src: str = st.pending_paths.get(st.pending_idx) ?? "".clone()
+        let pol: Collide = fm_collide(st.pending_policy)
+        let r: OpResult = fm_pending_call(st.pending_op, st.pending_dest.clone(), src.clone(), pol)
+        if r.code == "exists".clone() && st.pending_policy == 0u64 {
+            st.prompt_kind = 6u64
+            st.prompt = "".clone()
+            st.pending_all_arm = false
+            let cname: str = base_name(src.clone())
+            st.status = "conflict: ${cname} exists in ${st.pending_dest} — o overwrite · s skip · r rename · a all · Esc cancel".clone()
+            return
+        }
+        fm_account(mut st, r)
+        st.pending_idx += 1u64
+    }
+    let op_name: str = if st.pending_op == 1u64 { "copied".clone() } else { "moved".clone() }
+    let total: u64 = st.pending_paths.len()
+    if total == 1u64 && st.pending_ok == 1u64 && st.pending_skip == 0u64 && st.pending_fail == 0u64 {
+        let src0: str = st.pending_paths.get(0u64) ?? "".clone()
+        st.status = "${op_name} ${src0} → ${st.pending_dest}"
+    } else {
+        st.status = "${op_name} ${st.pending_ok} ok · ${st.pending_skip} skipped · ${st.pending_fail} failed"
+    }
+    fm_reset_pending(mut st)
+    st.prompt_kind = 0u64
+    fm_refresh(mut st)
+}
+
+/// Starts a batch copy (`op` 1) or move (`op` 2) of `fm_targets` into `text` (expanded).
+fn fm_start_batch(mut st: FmState, op: u64, text: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let names: Vec<str> = fm_targets(st)
+    st.prompt_kind = 0u64
+    st.prompt = "".clone()
+    if names.len() == 0u64 {
+        st.status = if op == 1u64 { "copy: nothing selected".clone() } else { "move: nothing selected".clone() }
+        return
+    }
+    let dest_dir: str = expand_path(text.clone(), st.dir.clone(), home_dir())
+    let paths: Vec<str> = []
+    let i: u64 = 0u64
+    while i < names.len() {
+        let nm: str = names.get(i) ?? "".clone()
+        if nm.len() > 0u64 { paths.push(fm_child_path(st.dir.clone(), nm.clone())) }
+        i += 1u64
+    }
+    fm_reset_pending(mut st)
+    st.pending_op = op
+    st.pending_paths = paths
+    st.pending_dest = dest_dir
+    fm_run_batch(mut st)
+}
+
+/// Conflict dialog keys: o overwrite, s skip, r rename (name.2), a apply-to-all chooser, Esc cancel.
+fn fm_conflict_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    if k == 27i64 {
+        fm_reset_pending(mut st)
+        st.prompt_kind = 0u64
+        st.prompt = "".clone()
+        st.status = "cancelled".clone()
+        fm_refresh(mut st)
+        return true
+    }
+    let is_act: bool = k == 111i64 || k == 115i64 || k == 114i64
+    if st.pending_all_arm {
+        if !is_act { return false }
+        if k == 111i64 { st.pending_policy = 2u64 }
+        else if k == 115i64 { st.pending_policy = 1u64 }
+        else { st.pending_policy = 3u64 }
+        st.pending_all_arm = false
+        st.prompt_kind = 0u64
+        st.prompt = "".clone()
+        fm_run_batch(mut st)
+        return true
+    }
+    if is_act {
+        let src: str = st.pending_paths.get(st.pending_idx) ?? "".clone()
+        let c: Collide = if k == 111i64 { Collide.Overwrite } else { if k == 115i64 { Collide.Skip } else { Collide.Rename } }
+        let r: OpResult = fm_pending_call(st.pending_op, st.pending_dest.clone(), src.clone(), c)
+        fm_account(mut st, r)
+        st.pending_idx += 1u64
+        st.prompt_kind = 0u64
+        st.prompt = "".clone()
+        fm_run_batch(mut st)
+        return true
+    }
+    if k == 97i64 {
+        st.pending_all_arm = true
+        st.prompt = "".clone()
+        st.status = "apply to all: o overwrite · s skip · r rename · Esc cancel".clone()
+        return true
+    }
+    false
+}
+
+/// Trashes all targets (`d`): the marked set when non-empty, otherwise the selected entry.
+fn fm_do_trash(mut st: FmState) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock } {
+    let names: Vec<str> = fm_targets(st)
+    if names.len() == 0u64 { st.status = "trash: nothing selected".clone(); return true }
+    if names.len() == 1u64 {
+        let p: str = fm_child_path(st.dir.clone(), names.get(0u64) ?? "".clone())
+        let t: Trashed = trash_put(p.clone())
+        if t.ok {
+            st.status = "trashed ${p} → ${t.to}"
+            fm_refresh(mut st)
+        } else {
+            st.status = "trash failed: ${p}".clone()
+        }
+        return true
+    }
+    let okn: u64 = 0u64
+    let badn: u64 = 0u64
+    let i: u64 = 0u64
+    while i < names.len() {
+        let p: str = fm_child_path(st.dir.clone(), names.get(i) ?? "".clone())
+        let t: Trashed = trash_put(p.clone())
+        if t.ok { okn += 1u64 } else { badn += 1u64 }
+        i += 1u64
+    }
+    st.status = "trashed ${okn} items (${badn} failed)"
+    fm_refresh(mut st)
     true
 }
