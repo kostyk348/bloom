@@ -1,3 +1,9 @@
+<!-- rig:header -->
+<p align="center"><img src="docs/banner.svg" alt="bloom — Immediate-mode 2D toolkit in Blood: SDF software rasterizer -> PNG" width="100%"></p>
+
+<p align="center"><img src="docs/badge-lang.svg" alt="Language: Blood"> <img src="docs/badge-license.svg" alt="License: MIT"></p>
+<!-- /rig:header -->
+
 # bloom
 
 **Immediate-mode 2D toolkit in Blood** — shapes → scene → analytic anti-aliased rasterizer → PNG.
@@ -13,7 +19,10 @@ line(mut s, 62.0f32, 420.0f32, 98.0f32, 404.0f32, 3.0f32, col(255u8, 138u8, 31u8
 save_png(mut s, col(10u8, 12u8, 15u8), "demo.png")
 ```
 
-## Build & run
+<p><a href="#s01">01 / Build & run</a> · <a href="#s02">02 / Primitives</a> · <a href="#s03">03 / Demo</a> · <a href="#s04">04 / Text (v0.2.0)</a> · <a href="#s05">05 / Widgets & layout (v0.3.0)</a> · <a href="#s06">06 / Clipping, text input and scroll (v0.4.0)</a> · <a href="#s07">07 / Research: file-manager parity audit (2026-12-31)</a> · <a href="#s08">08 / Real filesystem slice (v0.5.0)</a> · <a href="#s09">09 / Interactive state machine (v0.6.0)</a> · <a href="#s10">10 / Terminal host: bfm (v0.7.0)</a> · <a href="#s11">11 / File operations: trash, undo, mkdir, rename (v0.8.0)</a> · <a href="#s12">12 / Copy / move with destination prompt (v0.9.0)</a> · <a href="#s13">13 / Package split: bloom (lib) + bloom.apps (v0.11.0)</a></p>
+
+<a name="s01"></a>
+![01 / BLOOM — Build & run](docs/sec-01.svg)
 
 ```sh
 export BLOOD_CACHE_DIR=/tmp/blood-cache   # cache must live outside the checkout
@@ -23,7 +32,8 @@ blood build bloom.apps.main -o target/bloom
 ./target/bloom        # → demo.png (900×560)
 ```
 
-## Primitives
+<a name="s02"></a>
+![02 / BLOOM — Primitives](docs/sec-02.svg)
 
 | call | what |
 |---|---|
@@ -41,7 +51,8 @@ Rasterizer: per pixel, per shape — signed-distance coverage `clamp(0.5 - d)` �
 alpha compositing in f32 (`blend`). `f32.sqrt` is a local Newton iteration so the renderer has no
 external math dependency.
 
-## Demo
+<a name="s03"></a>
+![03 / BLOOM — Demo](docs/sec-03.svg)
 
 `demo.blood` builds a RIG-style dashboard (header plate, three stat cards, 24-dot gauge ring,
 sparkline panel, toggles, slider, hazard stripe) → `demo.png`.
@@ -51,7 +62,8 @@ sparkline panel, toggles, slider, hazard stripe) → `demo.png`.
 slices (`text` with a bitmap font, `window` via `pkg/ui` host, widgets + layout, then the RAD model
 compiler and the file-manager flagship).
 
-## Text (v0.2.0)
+<a name="s04"></a>
+![04 / BLOOM — Text (v0.2.0)](docs/sec-04.svg)
 
 TrueType text: `textfont/` vendors Blood's `pkg/text/font` parser (sfnt/glyf/cmap/hmtx), `text.blood`
 flattens outlines to polylines, rasterizes each glyph with 4x4 supersampled non-zero winding into an
@@ -68,7 +80,8 @@ title, subtitle, CPU/MEM/NET labels, `LOAD · LAST 24H`, gauge `73%`, footer.
 **Boundaries:** ASCII + Latin/Greek/Cyrillic BMP only (no 4-byte emoji), no kerning, no word wrap,
 no hinting — coverage is geometric (4x4 supersample), text is slow-ish (~2 s for 86 glyphs in the demo).
 
-## Widgets & layout (v0.3.0)
+<a name="s05"></a>
+![05 / BLOOM — Widgets & layout (v0.3.0)](docs/sec-05.svg)
 
 `widgets.blood` — immediate-mode widgets driven by one `Ui` state (`mx/my/down/clicked/wheel`,
 `hot/active/focus` ids, font bytes):
@@ -98,7 +111,8 @@ button click, toggle, slider drag, checkbox, list_row, scrollbar and the rasteri
 **Boundaries:** no keyboard focus traversal, no text input field, no drag-and-drop, no scrolling
 clipping (content must fit the panel), single font per Ui, no HiDPI scaling.
 
-## Clipping, text input and scroll (v0.4.0)
+<a name="s06"></a>
+![06 / BLOOM — Clipping, text input and scroll (v0.4.0)](docs/sec-06.svg)
 
 - **Per-shape scissor**: `push_clip(s, x, y, w, h)` / `pop_clip(s)`; each shape records the clip rect at
   push time (`Shape.cx0..cy1`) and the renderer skips pixels outside it — lists scroll inside panels
@@ -118,7 +132,8 @@ backspace, caret moves, Enter submit, Tab focus, wheel clamp).
 **Boundaries:** no text selection/clipboard, no multi-line fields, caret moves by byte (UTF-8 editing is
 byte-wise), no IME, Tab order is by ascending widget id.
 
-## Research: file-manager parity audit (2026-12-31)
+<a name="s07"></a>
+![07 / BLOOM — Research: file-manager parity audit (2026-12-31)](docs/sec-07.svg)
 
 Three subagent audits, 2 011 lines total, in `docs/research/`:
 
@@ -139,7 +154,8 @@ Three subagent audits, 2 011 lines total, in `docs/research/`:
   rename templates, duplicate funnel (size → partial xxh64 → full xxh64 → byte compare),
   vi modes + themes, FakeFs/FakeClock/golden PNG tests, P0/P1/P2 + 15 risks.
 
-## Real filesystem slice (v0.5.0)
+<a name="s08"></a>
+![08 / BLOOM — Real filesystem slice (v0.5.0)](docs/sec-08.svg)
 
 `fm.blood` — first vertical slice of the File Manager on real data:
 
@@ -161,7 +177,8 @@ by a regression test (`pop_clip restores the previous scissor`).
 **Boundaries:** read-only listing (no navigation, no copy/move/delete, no preview pane yet), one
 directory per frame, no keyboard loop — a window event loop over `pkg/ui` is the next slice.
 
-## Interactive state machine (v0.6.0)
+<a name="s09"></a>
+![09 / BLOOM — Interactive state machine (v0.6.0)](docs/sec-09.svg)
 
 `fm_state.blood` — the FM logic the window host will drive, fully headless-testable:
 
@@ -186,7 +203,8 @@ Scripted session verified on the real repository: `9 of 20 items` after `/bl` (o
 no window — keys arrive from a host loop that is the next slice (`pkg/ui` `ui.app.run` + `v.canvas`
 pumping bloom frames, or a terminal host).
 
-## Terminal host: `bfm` (v0.7.0)
+<a name="s10"></a>
+![10 / BLOOM — Terminal host: bfm (v0.7.0)](docs/sec-10.svg)
 
 `bfm.blood` — a real interactive host for the FM state machine (raw TTY, ANSI frames):
 
@@ -208,7 +226,8 @@ pumping bloom frames, or a terminal host).
 **Boundaries:** this host is text-mode (the raster `fm_frame` is still used for PNG proof / the future
 graphical window); no file operations yet, no preview pane, single selection, no mouse.
 
-## File operations: trash, undo, mkdir, rename (v0.8.0)
+<a name="s11"></a>
+![11 / BLOOM — File operations: trash, undo, mkdir, rename (v0.8.0)](docs/sec-11.svg)
 
 `fm_ops.blood` — real operations driven from `bfm`:
 
@@ -231,7 +250,8 @@ Verified by `scripts/smoke_ops.sh` (pty session: `n box ⏎`, `↓↓ d`, `u`, `
 **Boundaries:** undo covers trash only (copy/move/rename undo is next); `copy_into` exists but has no key
 binding (needs a second pane to pick a destination); no progress bars for large trees yet.
 
-## Copy / move with destination prompt (v0.9.0)
+<a name="s12"></a>
+![12 / BLOOM — Copy / move with destination prompt (v0.9.0)](docs/sec-12.svg)
 
 `c` prompts `copy to dir`, `m` prompts `move to dir`; the typed destination goes through
 `expand_path(text, current_dir, HOME)` (`~`, `~/x`, absolute, relative). `copy_into` picks a
@@ -245,7 +265,8 @@ the path and every copy/move failed — labels now live in `status`, the buffer 
 **Boundaries:** single selection, no overwrite dialog (a clash silently becomes `name.2`), no progress
 for large trees, no directory copy (files only).
 
-## Package split: `bloom` (lib) + `bloom.apps` (v0.11.0)
+<a name="s13"></a>
+![13 / BLOOM — Package split: bloom (lib) + bloom.apps (v0.11.0)](docs/sec-13.svg)
 
 The repo is now a Blood **workspace** (`workspace.blood`): the root package `bloom` is a pure library
 (core rasterizer, `text.blood`, `widgets.blood`, `textfont/`) that other packages can depend on via
@@ -260,3 +281,7 @@ blood build bloom.apps.main -o target/bloom   # demo + FM + bfm
 blood test                                    # 20 tests
 sh scripts/smoke_fm.sh . && sh scripts/smoke_ops.sh
 ```
+
+<!-- rig:footer -->
+<p align="center"><img src="docs/footer.svg" alt="bloom — RIG-LINK" width="100%"></p>
+<!-- /rig:footer -->
