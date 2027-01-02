@@ -21,10 +21,13 @@ pub struct FmState {
     status: str
     prompt_kind: u64
     prompt: str
+    marked: Vec<str>
+    visual: bool
+    v_anchor: u64
 }
 
 pub fn fm_open(path: str) -> FmState needs { std.sys.Fs, std.sys.Stdio } {
-    let st: FmState = FmState { dir: path.clone(), all: [], shown: [], sel: 0u64, offset: 0.0f32, filter: "".clone(), filtering: false, show_hidden: false, sort_size: false, status: "".clone(), prompt_kind: 0u64, prompt: "".clone() }
+    let st: FmState = FmState { dir: path.clone(), all: [], shown: [], sel: 0u64, offset: 0.0f32, filter: "".clone(), filtering: false, show_hidden: false, sort_size: false, status: "".clone(), prompt_kind: 0u64, prompt: "".clone(), marked: [], visual: false, v_anchor: 0u64 }
     fm_refresh(mut st)
     st
 }
@@ -33,6 +36,15 @@ pub fn fm_open(path: str) -> FmState needs { std.sys.Fs, std.sys.Stdio } {
 pub fn fm_refresh(mut st: FmState) needs { std.sys.Fs, std.sys.Stdio } {
     st.all = list_dir(st.dir.clone())
     fm_refilter(mut st)
+}
+
+fn str_in(v: Vec<str>, s: str) -> bool {
+    let i: u64 = 0u64
+    while i < v.len() {
+        if (v.get(i) ?? "").clone() == s { return true }
+        i += 1u64
+    }
+    false
 }
 
 fn fm_refilter(mut st: FmState) {
@@ -47,6 +59,68 @@ fn fm_refilter(mut st: FmState) {
     }
     if st.sort_size { sort_by_size(mut st.shown) }
     if st.sel >= st.shown.len() { st.sel = if st.shown.len() > 0u64 { st.shown.len() - 1u64 } else { 0u64 } }
+    // drop marks that are no longer shown, reorder to shown order, dedupe
+    if st.marked.len() > 0u64 {
+        let old: Vec<str> = st.marked.clone()
+        let nm: Vec<str> = []
+        let mi: u64 = 0u64
+        while mi < st.shown.len() {
+            let me: Entry = st.shown.get(mi) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+            if str_in(old.clone(), me.name.clone()) && !str_in(nm.clone(), me.name.clone()) { nm.push(me.name.clone()) }
+            mi += 1u64
+        }
+        st.marked = nm
+    }
+    if st.shown.len() == 0u64 {
+        st.v_anchor = 0u64
+    } else if st.v_anchor >= st.shown.len() {
+        st.v_anchor = st.shown.len() - 1u64
+    }
+}
+
+/// Replaces `marked` with the visual range [min(v_anchor, sel)..=max(...)] over `shown`.
+fn fm_apply_visual(mut st: FmState) {
+    if !st.visual { return }
+    st.marked = []
+    if st.shown.len() == 0u64 { return }
+    let sa: u64 = if st.v_anchor < st.shown.len() { st.v_anchor } else { st.shown.len() - 1u64 }
+    let sb: u64 = if st.sel < st.shown.len() { st.sel } else { st.shown.len() - 1u64 }
+    let lo: u64 = if sa < sb { sa } else { sb }
+    let hi: u64 = if sa < sb { sb } else { sa }
+    let i: u64 = lo
+    while i <= hi && i < st.shown.len() {
+        let e: Entry = st.shown.get(i) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+        if !str_in(st.marked.clone(), e.name.clone()) { st.marked.push(e.name.clone()) }
+        i += 1u64
+    }
+}
+
+/// Marks of the current directory that are present in `shown`, in `shown` order, no duplicates.
+pub fn fm_marked(st: FmState) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0u64
+    while i < st.shown.len() {
+        let e: Entry = st.shown.get(i) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+        if str_in(st.marked.clone(), e.name.clone()) && !str_in(out.clone(), e.name.clone()) { out.push(e.name.clone()) }
+        i += 1u64
+    }
+    out
+}
+
+/// Names the caller should act on: marked set, else the selected entry, else empty.
+pub fn fm_targets(st: FmState) -> Vec<str> {
+    let m: Vec<str> = fm_marked(st)
+    if m.len() > 0u64 { return m }
+    let out: Vec<str> = []
+    match fm_selected(st) {
+        .Some(e) => { out.push(e.name.clone()) }
+        .None => ()
+    }
+    out
+}
+
+pub fn fm_marked_count(st: FmState) -> u64 {
+    fm_marked(st).len()
 }
 
 fn sort_by_size(mut v: Vec<Entry>) {
@@ -116,11 +190,68 @@ pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio
         return false
     }
     if k == K_UP {
-        if st.sel > 0u64 { st.sel -= 1u64; return true }
+        if st.sel > 0u64 { st.sel -= 1u64; fm_apply_visual(mut st); return true }
         return false
     }
     if k == K_DOWN {
-        if st.sel + 1u64 < st.shown.len() { st.sel += 1u64; return true }
+        if st.sel + 1u64 < st.shown.len() { st.sel += 1u64; fm_apply_visual(mut st); return true }
+        return false
+    }
+    if k == 32i64 {
+        let did: bool = false
+        if st.visual { st.visual = false; did = true }
+        if st.shown.len() > 0u64 {
+            let cur: str = match fm_selected(st) { .Some(e) => e.name, .None => "".clone() }
+            if cur.len() > 0u64 {
+                if str_in(st.marked.clone(), cur.clone()) {
+                    let keep: Vec<str> = []
+                    let mi: u64 = 0u64
+                    while mi < st.marked.len() {
+                        let nm: str = st.marked.get(mi) ?? "".clone()
+                        if nm.clone() != cur { keep.push(nm) }
+                        mi += 1u64
+                    }
+                    st.marked = keep
+                } else {
+                    st.marked.push(cur.clone())
+                }
+                did = true
+            }
+            if st.sel + 1u64 < st.shown.len() { st.sel += 1u64; did = true }
+        }
+        return did
+    }
+    if k == 42i64 {
+        let i: u64 = 0u64
+        while i < st.shown.len() {
+            let me: Entry = st.shown.get(i) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
+            if !str_in(st.marked.clone(), me.name.clone()) { st.marked.push(me.name.clone()) }
+            i += 1u64
+        }
+        return true
+    }
+    if k == 85i64 {
+        let had: bool = st.marked.len() > 0u64 || st.visual
+        st.marked = []
+        st.visual = false
+        return had
+    }
+    if k == 86i64 {
+        if st.visual {
+            st.visual = false
+            return true
+        }
+        st.visual = true
+        st.v_anchor = st.sel
+        fm_apply_visual(mut st)
+        return true
+    }
+    if k == 27i64 {
+        if st.visual || st.marked.len() > 0u64 {
+            st.marked = []
+            st.visual = false
+            return true
+        }
         return false
     }
     if k == 13i64 || k == 10i64 || k == K_RIGHT {
@@ -132,6 +263,9 @@ pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio
                     st.sel = 0u64
                     st.offset = 0.0f32
                     st.filter = "".clone()
+                    st.marked = []
+                    st.visual = false
+                    st.v_anchor = 0u64
                     st.status = "opened ${e.name}".clone()
                     fm_refresh(mut st)
                     return true
@@ -149,6 +283,9 @@ pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio
             st.sel = 0u64
             st.offset = 0.0f32
             st.filter = "".clone()
+            st.marked = []
+            st.visual = false
+            st.v_anchor = 0u64
             fm_refresh(mut st)
             st.status = "up: ${st.dir}".clone()
             return true
@@ -165,8 +302,8 @@ pub fn fm_key(mut st: FmState, k: i64) -> bool needs { std.sys.Fs, std.sys.Stdio
     if k == 104i64 { st.show_hidden = !st.show_hidden; fm_refilter(mut st); st.status = if st.show_hidden { "hidden: shown" } else { "hidden: off" }; return true }
     if k == 115i64 { st.sort_size = !st.sort_size; fm_refilter(mut st); st.status = if st.sort_size { "sort: size" } else { "sort: name" }; return true }
     if k == 114i64 { fm_refresh(mut st); st.status = "refreshed".clone(); return true }
-    if k == 103i64 { st.sel = 0u64; return true }
-    if k == 71i64 { if st.shown.len() > 0u64 { st.sel = st.shown.len() - 1u64 }; return true }
+    if k == 103i64 { st.sel = 0u64; fm_apply_visual(mut st); return true }
+    if k == 71i64 { if st.shown.len() > 0u64 { st.sel = st.shown.len() - 1u64 }; fm_apply_visual(mut st); return true }
     false
 }
 
@@ -207,14 +344,15 @@ pub fn fm_frame(mut st: FmState, fbytes: Vec<u8>) -> bloom.Scene {
         let e: Entry = st.shown.get(ri) ?? Entry { name: "".clone(), is_dir: false, is_link: false, hidden: false, size: 0u64 }
         let ry: f32 = top + ri.to_f32() * row_h - off
         let label: str = if e.is_dir { "${e.name}/" } else { e.name.clone() }
-        let _ = bloom.list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, 852.0f32, 26.0f32, label, fmt_size(e.clone()), ri == st.sel, 13.0f32)
+        let base_label: str = if str_in(st.marked.clone(), e.name.clone()) { "* ${label}" } else { "  ${label}" }
+        let _ = bloom.list_row(mut ui, mut s, 200u64 + ri, 22.0f32, ry, 852.0f32, 26.0f32, base_label, fmt_size(e.clone()), ri == st.sel, 13.0f32)
         ri += 1u64
     }
     bloom.pop_clip(mut s)
     bloom.scrollbar(mut s, 878.0f32, top, view_h, content_h, view_h, off)
     let sel_name: str = match fm_selected(st) { .Some(e) => e.name, .None => "—".clone() }
-    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${st.shown.len()} entries · selected: ${sel_name} · sort: ${sort_label(st.sort_size)} · hidden: ${hidden_label(st.show_hidden)}".clone(), dim)
-    let msg: str = if st.prompt_kind != 0u64 { "${st.prompt}█" } else if st.status.len() > 0u64 { st.status.clone() } else { "↑↓ move · Enter open · Backspace up · / filter · d trash · c copy · m move · n mkdir · R rename · u undo · h hidden · s sort · r refresh".clone() }
+    let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 492.0f32, 12.0f32, "${st.shown.len()} entries · selected: ${sel_name} · sort: ${sort_label(st.sort_size)} · hidden: ${hidden_label(st.show_hidden)} · marked:${fm_marked_count(st)}".clone(), dim)
+    let msg: str = if st.prompt_kind != 0u64 { "${st.prompt}█" } else if st.status.len() > 0u64 { st.status.clone() } else { "Space mark · V visual · * all · U clear · ↑↓ move · Enter open · Backspace up · / filter · d trash · c copy · m move · n mkdir · R rename · u undo · h hidden · s sort · r refresh".clone() }
     let _ = bloom.draw_text_top(mut s, fb.clone(), 18.0f32, 518.0f32, 11.0f32, msg, dim)
     s
 }
