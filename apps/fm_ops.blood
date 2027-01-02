@@ -1,4 +1,5 @@
-// fm_ops.blood — file operations for bfm: trash (freedesktop Trash 1.0), undo journal, mkdir, rename.
+// fm_ops.blood — file operations for bfm: trash (freedesktop Trash 1.0), undo journal,
+// collision policies, recursive copy/move, batch operations, undo for rename/copy/move.
 namespace bloom.apps
 
 pub struct Trashed {
@@ -7,25 +8,109 @@ pub struct Trashed {
     info: str
 }
 
+/// What to do when the destination name already exists.
+@derive(Copy, Eq)
+pub enum Collide {
+    Ask,
+    Skip,
+    Overwrite,
+    Rename,
+}
+
+/// Result of a single file operation.
+pub struct OpResult {
+    pub ok: bool
+    pub code: str
+    pub status: str
+    pub dest: str
+}
+
+/// Aggregated result of a batch operation.
+pub struct OpBatch {
+    pub ok: u64
+    pub skipped: u64
+    pub failed: u64
+    pub results: Vec<OpResult>
+}
+
+const MAX_DEPTH: u64 = 24u64
+const MAX_ENTRIES: u64 = 10000u64
+const MAX_NAME_BYTES: u64 = 255u64
+
 pub fn home_dir() -> str needs { std.sys.Env } {
     std.sys.Env.var("HOME".clone()) ?? "/tmp".clone()
 }
 
-fn join(a: str, b: str) -> str {
+priv fn join(a: str, b: str) -> str {
     if a == "/".clone() { return "/${b}" }
     "${a}/${b}"
 }
 
+/// Parent directory of a path ("" never; "." when no slash, "/" at the root).
+priv fn parent_dir(path: str) -> str {
+    let b: [u8] = path.clone()
+    let n: u64 = b.len()
+    if n == 0u64 { return ".".clone() }
+    let end: u64 = n
+    while end > 0u64 && b[end - 1u64] == 47u8 { end -= 1u64 }
+    if end == 0u64 { return "/".clone() }
+    let i: u64 = end
+    while i > 0u64 {
+        if b[i - 1u64] == 47u8 {
+            if i == 1u64 { return "/".clone() }
+            let out: Vec<u8> = []
+            let k: u64 = 0u64
+            while k < i - 1u64 { out.push(b[k]); k += 1u64 }
+            return out.to_str() ?? "/".clone()
+        }
+        i -= 1u64
+    }
+    ".".clone()
+}
+
+/// True when `path` exists (lstat succeeds; symlinks are not followed).
+pub fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { let st: std.sys.Stat = std.sys.Fs.lstat(path.clone())?; let _ = st; true } catch { _ => false }
+}
+
+/// lstat kind of `path` (`.None` when missing or unreadable).
+priv fn fs_kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let r: Option<std.sys.FileKind> = try {
+        let st: std.sys.Stat = std.sys.Fs.lstat(path.clone())?
+        .Some(st.kind)
+    } catch {
+        _ => .None
+    }
+    r
+}
+
+/// A safe single path component: non-empty, not `.`/`..`, no `/` or NUL, <= 255 bytes.
+pub fn safe_name(name: str) -> bool {
+    if name.len() == 0u64 { return false }
+    if name == ".".clone() || name == "..".clone() { return false }
+    let b: [u8] = name.clone()
+    if b.len() > MAX_NAME_BYTES { return false }
+    let i: u64 = 0u64
+    while i < b.len() {
+        if b[i] == 47u8 || b[i] == 0u8 { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// `join(dir, name)` (destination path for a child name).
+pub fn dest_path(dir: str, name: str) -> str {
+    join(dir, name)
+}
+
 /// Collision-free name inside `dir`: "name", "name.2", "name.3" …
-fn unique_child(dir: str, name: str) -> str needs { std.sys.Fs } {
+pub fn unique_child(dir: str, name: str) -> str needs { std.sys.Fs } {
     let cand: str = join(dir.clone(), name.clone())
-    let exists: bool = try { let st: std.sys.Stat = std.sys.Fs.lstat(cand.clone())?; let _ = st; true } catch { _ => false }
-    if !exists { return cand }
+    if !path_exists(cand.clone()) { return cand }
     let n: u64 = 2u64
     while n < 1000u64 {
         let c: str = join(dir.clone(), "${name}.${n}")
-        let e: bool = try { let st: std.sys.Stat = std.sys.Fs.lstat(c.clone())?; let _ = st; true } catch { _ => false }
-        if !e { return c }
+        if !path_exists(c.clone()) { return c }
         n += 1u64
     }
     cand
@@ -53,11 +138,11 @@ pub fn iso_date(ns: i64) -> str {
     "${pad4(yy)}-${pad2(m)}-${pad2(d)}T${pad2(hh)}:${pad2(mm)}:${pad2(ss)}"
 }
 
-fn pad2(v: i64) -> str {
+priv fn pad2(v: i64) -> str {
     if v < 10i64 { "0${v}" } else { "${v}" }
 }
 
-fn pad4(v: i64) -> str {
+priv fn pad4(v: i64) -> str {
     if v < 10i64 { "000${v}" } else if v < 100i64 { "00${v}" } else if v < 1000i64 { "0${v}" } else { "${v}" }
 }
 
@@ -116,16 +201,19 @@ pub fn journal_path() -> str needs { std.sys.Env } {
     "${home_dir()}/.local/share/bloom/journal.tsv"
 }
 
-fn journal_append(line: str) -> bool needs { std.sys.Fs, std.sys.Env } {
-    let _ = try { std.sys.Fs.make_dir_all("${home_dir()}/.local/share/bloom")? } catch { _ => () }
-    let p: str = journal_path()
-    let old: str = journal_read()
+/// Appends one tab-separated line to `journal` (creating parent dirs as needed).
+pub fn journal_append_at(journal: str, line: str) -> bool needs { std.sys.Fs } {
+    let par: str = parent_dir(journal.clone())
+    if par.len() > 0u64 && par != "/".clone() && par != ".".clone() {
+        let _ = try { std.sys.Fs.make_dir_all(par.clone())? } catch { _ => () }
+    }
+    let old: str = journal_read_at(journal.clone())
     let nb: Vec<u8> = std.bytes.of_str(old.clone())
     let lb: Vec<u8> = std.bytes.of_str("${line}\n")
     let i: u64 = 0u64
     while i < lb.len() { nb.push(lb.get(i) ?? 0u8); i += 1u64 }
     let ok: bool = try {
-        let _ = std.sys.Fs.write(p.clone(), nb)?
+        let _ = std.sys.Fs.write(journal.clone(), nb)?
         true
     } catch {
         _ => false
@@ -133,17 +221,25 @@ fn journal_append(line: str) -> bool needs { std.sys.Fs, std.sys.Env } {
     ok
 }
 
-fn journal_read() -> str needs { std.sys.Fs, std.sys.Env } {
-    let p: str = journal_path()
+/// Reads the whole journal file as text ("" when missing).
+pub fn journal_read_at(journal: str) -> str needs { std.sys.Fs } {
     let txt: Vec<u8> = try {
-        std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(p.clone(), 4u64 * 1024u64 * 1024u64)?)
+        std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(journal.clone(), 4u64 * 1024u64 * 1024u64)?)
     } catch {
         _ => Vec.with_capacity_u8(0u64)
     }
     txt.to_str() ?? "".clone()
 }
 
-fn journal_lines(s: str) -> Vec<str> {
+priv fn journal_append(line: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    journal_append_at(journal_path(), line)
+}
+
+priv fn journal_read() -> str needs { std.sys.Fs, std.sys.Env } {
+    journal_read_at(journal_path())
+}
+
+priv fn journal_lines(s: str) -> Vec<str> {
     let out: Vec<str> = []
     let b: [u8] = s.clone()
     let cur: Vec<u8> = []
@@ -160,7 +256,7 @@ fn journal_lines(s: str) -> Vec<str> {
 }
 
 /// Splits a tab-separated journal line into fields ("" when missing).
-fn field(line: str, idx: u64) -> str {
+priv fn field(line: str, idx: u64) -> str {
     let b: [u8] = line.clone()
     let out: Vec<u8> = []
     let n: u64 = 0u64
@@ -177,36 +273,433 @@ fn field(line: str, idx: u64) -> str {
     "".clone()
 }
 
-/// Undoes the last trash operation: restores the file and its original name. Returns a message.
-pub fn undo_last() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
-    let lines: Vec<str> = journal_lines(journal_read())
-    if lines.len() == 0u64 { return "nothing to undo".clone() }
-    let last: str = lines.get(lines.len() - 1u64) ?? ""
-    let op: str = field(last.clone(), 0u64)
-    if op != "trash".clone() { return "unknown journal op: ${op}" }
-    let from: str = field(last.clone(), 1u64)
-    let to: str = field(last.clone(), 2u64)
-    let info: str = field(last.clone(), 3u64)
-    let restored: bool = try {
-        std.sys.Fs.rename(to.clone(), from.clone())?
-        true
-    } catch {
-        _ => false
-    }
-    if !restored { return "undo failed: cannot restore ${from}" }
-    let _ = try { std.sys.Fs.remove(info.clone())? } catch { _ => () }
-    // drop the last line from the journal
+/// Rewrites `journal` without its last line.
+priv fn journal_drop_last(journal: str, lines: Vec<str>) needs { std.sys.Fs } {
+    let total: u64 = lines.len()
+    if total == 0u64 { return }
     let keep: Vec<u8> = []
     let li: u64 = 0u64
-    while li + 1u64 < lines.len() {
+    while li + 1u64 < total {
         let lt: str = lines.get(li) ?? "".clone()
         let b: Vec<u8> = std.bytes.of_str("${lt}\n")
         let k: u64 = 0u64
         while k < b.len() { keep.push(b.get(k) ?? 0u8); k += 1u64 }
         li += 1u64
     }
-    let _ = try { std.sys.Fs.write(journal_path(), keep)? } catch { _ => () }
-    "restored ${from}"
+    let _ = try { std.sys.Fs.write(journal.clone(), keep)? } catch { _ => () }
+}
+
+/// Removes a file or a directory tree (best effort; reports success).
+priv fn remove_any(path: str) -> bool needs { std.sys.Fs } {
+    let ok: bool = try {
+        std.sys.Fs.remove_tree(path.clone())?
+        true
+    } catch {
+        _ => false
+    }
+    if ok { return true }
+    try {
+        std.sys.Fs.remove(path.clone())?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+/// Recursively copies `src` to `dst` (which must not exist). Returns "" on success or a
+/// short reason: "missing", "symlink", "unsupported", "io", "depth limit", "entry limit".
+priv fn copy_tree(src: str, dst: str) -> str needs { std.sys.Fs } {
+    if !path_exists(src.clone()) { return "missing".clone() }
+    let knd: std.sys.FileKind = fs_kind(src.clone()) ?? std.sys.FileKind.Other
+    if knd == std.sys.FileKind.Symlink { return "symlink".clone() }
+    if knd == std.sys.FileKind.Other { return "unsupported".clone() }
+    if knd == std.sys.FileKind.File {
+        let ok: bool = try {
+            let _ = std.sys.Fs.copy_file(src.clone(), dst.clone())?
+            true
+        } catch {
+            _ => false
+        }
+        if !ok { return "io".clone() }
+        return "".clone()
+    }
+    // directory: iterative walk (symlinks inside are skipped, never followed)
+    let made: bool = try {
+        std.sys.Fs.create_dir(dst.clone())?
+        true
+    } catch {
+        _ => false
+    }
+    if !made { return "io".clone() }
+    let qs: Vec<str> = []
+    let qd: Vec<str> = []
+    let qdep: Vec<u64> = []
+    qs.push(src.clone())
+    qd.push(dst.clone())
+    qdep.push(0u64)
+    let entries: u64 = 0u64
+    let qi: u64 = 0u64
+    while qi < qs.len() {
+        let s: str = qs.get(qi) ?? "".clone()
+        let d: str = qd.get(qi) ?? "".clone()
+        let dep: u64 = qdep.get(qi) ?? 0u64
+        let names: Vec<std.sys.DirEntry> = try {
+            std.sys.Fs.list(s.clone())?
+        } catch {
+            _ => { return "io".clone() }
+        }
+        let j: u64 = 0u64
+        while j < names.len() {
+            let de: std.sys.DirEntry = names.get(j) ?? std.sys.DirEntry { name: "".clone(), kind: std.sys.FileKind.File, hidden: false }
+            entries += 1u64
+            if entries > MAX_ENTRIES { return "entry limit".clone() }
+            let ck: std.sys.FileKind = de.kind
+            if ck == std.sys.FileKind.File {
+                let csrc: str = join(s.clone(), de.name.clone())
+                let cdst: str = join(d.clone(), de.name.clone())
+                let ok: bool = try {
+                    let _ = std.sys.Fs.copy_file(csrc.clone(), cdst.clone())?
+                    true
+                } catch {
+                    _ => false
+                }
+                if !ok { return "io".clone() }
+            } else if ck == std.sys.FileKind.Dir {
+                if dep + 1u64 > MAX_DEPTH { return "depth limit".clone() }
+                let csrc: str = join(s.clone(), de.name.clone())
+                let cdst: str = join(d.clone(), de.name.clone())
+                let made2: bool = try {
+                    std.sys.Fs.create_dir(cdst.clone())?
+                    true
+                } catch {
+                    _ => false
+                }
+                if !made2 { return "io".clone() }
+                qs.push(csrc)
+                qd.push(cdst)
+                qdep.push(dep + 1u64)
+            }
+            // symlinks and other special entries are skipped (never followed)
+            j += 1u64
+        }
+        qi += 1u64
+    }
+    "".clone()
+}
+
+/// Moves `src` to `dst` (which must not exist): rename first, else recursive copy + remove.
+/// Returns "" on success or a short reason (see copy_tree).
+priv fn move_path(src: str, dst: str) -> str needs { std.sys.Fs } {
+    let renamed: bool = try {
+        std.sys.Fs.rename(src.clone(), dst.clone())?
+        true
+    } catch {
+        _ => false
+    }
+    if renamed { return "".clone() }
+    let r: str = copy_tree(src.clone(), dst.clone())
+    if r != "".clone() {
+        let _ = remove_any(dst.clone())
+        return r
+    }
+    if !remove_any(src.clone()) {
+        let _ = remove_any(dst.clone())
+        return "io".clone()
+    }
+    "".clone()
+}
+
+priv struct BackupOut {
+    ok: bool
+    path: str
+}
+
+/// Moves an existing destination into `<dirname(journal)>/undo/<unique name>`.
+priv fn backup_move(target: str, journal: str) -> BackupOut needs { std.sys.Fs } {
+    let udir: str = join(parent_dir(journal.clone()), "undo".clone())
+    let made: bool = try {
+        std.sys.Fs.make_dir_all(udir.clone())?
+        true
+    } catch {
+        _ => false
+    }
+    if !made { return BackupOut { ok: false, path: "".clone() } }
+    let nm: str = base_name(target.clone())
+    let cand: str = unique_child(udir.clone(), nm.clone())
+    let r: str = move_path(target, cand.clone())
+    if r != "".clone() { return BackupOut { ok: false, path: "".clone() } }
+    BackupOut { ok: true, path: cand }
+}
+
+priv struct Plan {
+    go: bool
+    code: str
+    status: str
+    dest: str
+    target: str
+    backup: str
+}
+
+/// Validates source name/existence and the destination directory. Returns "" or a reason.
+priv fn validate_src_dest(src: str, dest_dir: str) -> str needs { std.sys.Fs } {
+    let name: str = base_name(src.clone())
+    if !safe_name(name.clone()) { return "bad name".clone() }
+    if !path_exists(src.clone()) { return "missing source".clone() }
+    let dk: Option<std.sys.FileKind> = fs_kind(dest_dir.clone())
+    let is_dir: bool = match dk { .Some(k) => k == std.sys.FileKind.Dir, .None => false }
+    if !is_dir { return "bad dest dir".clone() }
+    "".clone()
+}
+
+/// Resolves the collision policy for `target0`; on Overwrite it moves the existing target
+/// to the undo backup directory and returns its path in `backup`.
+priv fn plan_target(src: str, name: str, dest_dir: str, target0: str, policy: Collide, journal: str, opname: str) -> Plan needs { std.sys.Fs } {
+    let same: bool = target0 == src
+    if same {
+        let p: Plan = match policy {
+            Collide.Ask => Plan { go: false, code: "exists".clone(), status: "exists: ${target0}", dest: target0.clone(), target: "".clone(), backup: "".clone() },
+            Collide.Skip => Plan { go: false, code: "skipped".clone(), status: "skipped ${name}", dest: "".clone(), target: "".clone(), backup: "".clone() },
+            Collide.Overwrite => Plan { go: false, code: "failed".clone(), status: "${opname} failed: same path", dest: "".clone(), target: "".clone(), backup: "".clone() },
+            Collide.Rename => {
+                let u: str = unique_child(dest_dir.clone(), name.clone())
+                if path_exists(u.clone()) {
+                    Plan { go: false, code: "failed".clone(), status: "${opname} failed: exists", dest: "".clone(), target: "".clone(), backup: "".clone() }
+                } else {
+                    Plan { go: true, code: "".clone(), status: "".clone(), dest: u.clone(), target: u, backup: "".clone() }
+                }
+            },
+        }
+        return p
+    }
+    if !path_exists(target0.clone()) {
+        return Plan { go: true, code: "".clone(), status: "".clone(), dest: target0.clone(), target: target0.clone(), backup: "".clone() }
+    }
+    let p2: Plan = match policy {
+        Collide.Ask => Plan { go: false, code: "exists".clone(), status: "exists: ${target0}", dest: target0.clone(), target: "".clone(), backup: "".clone() },
+        Collide.Skip => Plan { go: false, code: "skipped".clone(), status: "skipped ${name}", dest: "".clone(), target: "".clone(), backup: "".clone() },
+        Collide.Overwrite => {
+            let b: BackupOut = backup_move(target0.clone(), journal.clone())
+            if !b.ok {
+                Plan { go: false, code: "failed".clone(), status: "${opname} failed: backup", dest: "".clone(), target: "".clone(), backup: "".clone() }
+            } else {
+                Plan { go: true, code: "".clone(), status: "".clone(), dest: target0.clone(), target: target0.clone(), backup: b.path }
+            }
+        },
+        Collide.Rename => {
+            let u: str = unique_child(dest_dir.clone(), name.clone())
+            if path_exists(u.clone()) {
+                Plan { go: false, code: "failed".clone(), status: "${opname} failed: exists", dest: "".clone(), target: "".clone(), backup: "".clone() }
+            } else {
+                Plan { go: true, code: "".clone(), status: "".clone(), dest: u.clone(), target: u, backup: "".clone() }
+            }
+        },
+    }
+    p2
+}
+
+/// Copies one path (file or directory) into `dest_dir` using the collision policy.
+/// Journal: `journal` (pass `journal_path()` via `copy_one`).
+pub fn copy_one_at(src: str, dest_dir: str, policy: Collide, journal: str) -> OpResult needs { std.sys.Fs } {
+    let bad: str = validate_src_dest(src.clone(), dest_dir.clone())
+    if bad != "".clone() {
+        return OpResult { ok: false, code: "failed".clone(), status: "copy failed: ${bad}", dest: "".clone() }
+    }
+    let knd: std.sys.FileKind = fs_kind(src.clone()) ?? std.sys.FileKind.Other
+    if knd == std.sys.FileKind.Symlink {
+        return OpResult { ok: false, code: "failed".clone(), status: "copy failed: symlink".clone(), dest: "".clone() }
+    }
+    if knd == std.sys.FileKind.Dir && (dest_dir == src || dest_dir.starts_with("${src}/")) {
+        return OpResult { ok: false, code: "failed".clone(), status: "copy failed: into itself".clone(), dest: "".clone() }
+    }
+    let name: str = base_name(src.clone())
+    let target0: str = join(dest_dir.clone(), name.clone())
+    let p: Plan = plan_target(src.clone(), name.clone(), dest_dir.clone(), target0.clone(), policy, journal.clone(), "copy".clone())
+    if !p.go {
+        return OpResult { ok: false, code: p.code.clone(), status: p.status.clone(), dest: p.dest.clone() }
+    }
+    let r: str = copy_tree(src.clone(), p.target.clone())
+    if r != "".clone() {
+        let _ = remove_any(p.target.clone())
+        if p.backup != "".clone() { let _ = move_path(p.backup.clone(), p.target.clone()) }
+        return OpResult { ok: false, code: "failed".clone(), status: "copy failed: ${r}", dest: "".clone() }
+    }
+    let _ = journal_append_at(journal.clone(), "copy\t${src}\t${p.target}\t${p.backup}")
+    OpResult { ok: true, code: "done".clone(), status: "copied ${src} → ${p.target}", dest: p.target.clone() }
+}
+
+/// `copy_one_at` with the default journal (`journal_path()`).
+pub fn copy_one(src: str, dest_dir: str, policy: Collide) -> OpResult needs { std.sys.Fs, std.sys.Env } {
+    copy_one_at(src, dest_dir, policy, journal_path())
+}
+
+/// Moves one path (file or directory) into `dest_dir` using the collision policy.
+pub fn move_one_at(src: str, dest_dir: str, policy: Collide, journal: str) -> OpResult needs { std.sys.Fs } {
+    let bad: str = validate_src_dest(src.clone(), dest_dir.clone())
+    if bad != "".clone() {
+        return OpResult { ok: false, code: "failed".clone(), status: "move failed: ${bad}", dest: "".clone() }
+    }
+    let mk: std.sys.FileKind = fs_kind(src.clone()) ?? std.sys.FileKind.Other
+    if mk == std.sys.FileKind.Dir && (dest_dir == src || dest_dir.starts_with("${src}/")) {
+        return OpResult { ok: false, code: "failed".clone(), status: "move failed: into itself".clone(), dest: "".clone() }
+    }
+    let name: str = base_name(src.clone())
+    let target0: str = join(dest_dir.clone(), name.clone())
+    let p: Plan = plan_target(src.clone(), name.clone(), dest_dir.clone(), target0.clone(), policy, journal.clone(), "move".clone())
+    if !p.go {
+        return OpResult { ok: false, code: p.code.clone(), status: p.status.clone(), dest: p.dest.clone() }
+    }
+    let r: str = move_path(src.clone(), p.target.clone())
+    if r != "".clone() {
+        if p.backup != "".clone() { let _ = move_path(p.backup.clone(), p.target.clone()) }
+        return OpResult { ok: false, code: "failed".clone(), status: "move failed: ${r}", dest: "".clone() }
+    }
+    let _ = journal_append_at(journal.clone(), "move\t${src}\t${p.target}\t${p.backup}")
+    OpResult { ok: true, code: "done".clone(), status: "moved ${src} → ${p.target}", dest: p.target.clone() }
+}
+
+/// `move_one_at` with the default journal (`journal_path()`).
+pub fn move_one(src: str, dest_dir: str, policy: Collide) -> OpResult needs { std.sys.Fs, std.sys.Env } {
+    move_one_at(src, dest_dir, policy, journal_path())
+}
+
+/// Copies every path in `paths` into `dest_dir`. `Ask` behaves as `Skip` in batches.
+pub fn copy_many_at(paths: Vec<str>, dest_dir: str, policy: Collide, journal: str) -> OpBatch needs { std.sys.Fs } {
+    let res: Vec<OpResult> = []
+    let okn: u64 = 0u64
+    let skn: u64 = 0u64
+    let fln: u64 = 0u64
+    let i: u64 = 0u64
+    while i < paths.len() {
+        let pth: str = paths.get(i) ?? "".clone()
+        let r: OpResult = copy_one_at(pth, dest_dir.clone(), policy, journal.clone())
+        if r.code == "done".clone() {
+            okn += 1u64
+        } else if r.code == "skipped".clone() || r.code == "exists".clone() {
+            skn += 1u64
+        } else {
+            fln += 1u64
+        }
+        res.push(r)
+        i += 1u64
+    }
+    OpBatch { ok: okn, skipped: skn, failed: fln, results: res }
+}
+
+pub fn copy_many(paths: Vec<str>, dest_dir: str, policy: Collide) -> OpBatch needs { std.sys.Fs, std.sys.Env } {
+    copy_many_at(paths, dest_dir, policy, journal_path())
+}
+
+/// Moves every path in `paths` into `dest_dir`. `Ask` behaves as `Skip` in batches.
+pub fn move_many_at(paths: Vec<str>, dest_dir: str, policy: Collide, journal: str) -> OpBatch needs { std.sys.Fs } {
+    let res: Vec<OpResult> = []
+    let okn: u64 = 0u64
+    let skn: u64 = 0u64
+    let fln: u64 = 0u64
+    let i: u64 = 0u64
+    while i < paths.len() {
+        let pth: str = paths.get(i) ?? "".clone()
+        let r: OpResult = move_one_at(pth, dest_dir.clone(), policy, journal.clone())
+        if r.code == "done".clone() {
+            okn += 1u64
+        } else if r.code == "skipped".clone() || r.code == "exists".clone() {
+            skn += 1u64
+        } else {
+            fln += 1u64
+        }
+        res.push(r)
+        i += 1u64
+    }
+    OpBatch { ok: okn, skipped: skn, failed: fln, results: res }
+}
+
+pub fn move_many(paths: Vec<str>, dest_dir: str, policy: Collide) -> OpBatch needs { std.sys.Fs, std.sys.Env } {
+    move_many_at(paths, dest_dir, policy, journal_path())
+}
+
+/// Undoes the last journal operation (trash, rename, copy, move). Returns a message.
+pub fn undo_last_from(journal: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    let raw: str = journal_read_at(journal.clone())
+    let lines: Vec<str> = journal_lines(raw.clone())
+    if lines.len() == 0u64 { return "nothing to undo".clone() }
+    let last: str = lines.get(lines.len() - 1u64) ?? "".clone()
+    let op: str = field(last.clone(), 0u64)
+    let f1: str = field(last.clone(), 1u64)
+    let f2: str = field(last.clone(), 2u64)
+    let f3: str = field(last.clone(), 3u64)
+    if op == "trash".clone() {
+        // f1 = from, f2 = to, f3 = info
+        if !path_exists(f2.clone()) || path_exists(f1.clone()) {
+            journal_drop_last(journal.clone(), lines.clone())
+            return "undo stale: trash ${f1}"
+        }
+        let r: str = move_path(f2.clone(), f1.clone())
+        if r != "".clone() { return "undo failed: cannot restore ${f1}" }
+        let _ = try { std.sys.Fs.remove(f3.clone())?; true } catch { _ => false }
+        journal_drop_last(journal.clone(), lines.clone())
+        return "restored ${f1}"
+    }
+    if op == "rename".clone() {
+        // f1 = from, f2 = to
+        if !path_exists(f2.clone()) || path_exists(f1.clone()) {
+            journal_drop_last(journal.clone(), lines.clone())
+            return "undo stale: rename ${f1}"
+        }
+        let r: str = move_path(f2.clone(), f1.clone())
+        if r != "".clone() { return "undo failed: cannot restore ${f1}" }
+        journal_drop_last(journal.clone(), lines.clone())
+        return "restored ${f1}"
+    }
+    if op == "move".clone() {
+        // f1 = src, f2 = dest, f3 = backup
+        if !path_exists(f2.clone()) || path_exists(f1.clone()) {
+            journal_drop_last(journal.clone(), lines.clone())
+            return "undo stale: move ${f1}"
+        }
+        if f3 != "".clone() && !path_exists(f3.clone()) {
+            journal_drop_last(journal.clone(), lines.clone())
+            return "undo stale: move backup ${f1}"
+        }
+        let r: str = move_path(f2.clone(), f1.clone())
+        if r != "".clone() { return "undo failed: cannot restore ${f1}" }
+        if f3 != "".clone() {
+            let rb: str = move_path(f3.clone(), f2.clone())
+            if rb != "".clone() {
+                journal_drop_last(journal.clone(), lines.clone())
+                return "restored ${f1} (backup restore failed)"
+            }
+        }
+        journal_drop_last(journal.clone(), lines.clone())
+        return "restored ${f1}"
+    }
+    if op == "copy".clone() {
+        // f1 = src, f2 = dest, f3 = backup
+        if !path_exists(f2.clone()) {
+            journal_drop_last(journal.clone(), lines.clone())
+            return "undo stale: copy ${f2}"
+        }
+        if f3 != "".clone() && !path_exists(f3.clone()) {
+            journal_drop_last(journal.clone(), lines.clone())
+            return "undo stale: copy backup ${f2}"
+        }
+        if !remove_any(f2.clone()) { return "undo failed: cannot remove ${f2}" }
+        if f3 != "".clone() {
+            let r: str = move_path(f3.clone(), f2.clone())
+            if r != "".clone() {
+                journal_drop_last(journal.clone(), lines.clone())
+                return "undo failed: cannot restore ${f2}"
+            }
+            journal_drop_last(journal.clone(), lines.clone())
+            return "undid copy: restored ${f2}"
+        }
+        journal_drop_last(journal.clone(), lines.clone())
+        return "undid copy: removed ${f2}"
+    }
+    "unknown journal op: ${op}"
+}
+
+/// Undoes the last operation in the default journal. Returns a message.
+pub fn undo_last() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    undo_last_from(journal_path())
 }
 
 /// Creates a directory inside `parent`. Returns true on success.
@@ -221,55 +714,39 @@ pub fn mkdir_in(parent: str, name: str) -> bool needs { std.sys.Fs } {
     }
 }
 
-/// Renames `name` inside `dir` to `new_name`.
-pub fn rename_in(dir: str, name: str, new_name: str) -> bool needs { std.sys.Fs } {
-    if new_name.len() == 0u64 || new_name == name { return false }
+/// Renames `name` inside `dir` to `new_name` (never overwrites; appends `rename` journal line).
+pub fn rename_in_at(dir: str, name: str, new_name: str, journal: str) -> bool needs { std.sys.Fs } {
+    if name.len() == 0u64 || new_name.len() == 0u64 { return false }
+    if name == new_name { return false }
+    if !safe_name(name.clone()) || !safe_name(new_name.clone()) { return false }
     let a: str = join(dir.clone(), name.clone())
     let b: str = join(dir.clone(), new_name.clone())
-    try {
+    if !path_exists(a.clone()) { return false }
+    if path_exists(b.clone()) { return false }
+    let done: bool = try {
         std.sys.Fs.rename(a.clone(), b.clone())?
         true
     } catch {
         _ => false
     }
+    if !done { return false }
+    let _ = journal_append_at(journal.clone(), "rename\t${a}\t${b}")
+    true
 }
 
-/// Copies `path` into `dest_dir` (file only; directories are refused for now).
-pub fn copy_into(path: str, dest_dir: str) -> bool needs { std.sys.Fs } {
-    let name: str = base_name(path.clone())
-    let dest: str = unique_child(dest_dir.clone(), name.clone())
-    try {
-        let _ = std.sys.Fs.copy_file(path.clone(), dest.clone())?
-        true
-    } catch {
-        _ => false
-    }
+/// `rename_in_at` with the default journal.
+pub fn rename_in(dir: str, name: str, new_name: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    rename_in_at(dir, name, new_name, journal_path())
 }
 
-/// Moves `path` into `dest_dir` (rename, falling back to copy + remove).
-pub fn move_into(path: str, dest_dir: str) -> bool needs { std.sys.Fs } {
-    let name: str = base_name(path.clone())
-    let dest: str = unique_child(dest_dir.clone(), name.clone())
-    let renamed: bool = try {
-        std.sys.Fs.rename(path.clone(), dest.clone())?
-        true
-    } catch {
-        _ => false
-    }
-    if renamed { return true }
-    let copied: bool = try {
-        let _ = std.sys.Fs.copy_file(path.clone(), dest.clone())?
-        true
-    } catch {
-        _ => false
-    }
-    if !copied { return false }
-    try {
-        std.sys.Fs.remove_tree(path.clone())?
-        true
-    } catch {
-        _ => false
-    }
+/// Copies `path` into `dest_dir` (existing API: always picks a collision-free name).
+pub fn copy_into(path: str, dest_dir: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    copy_one(path, dest_dir, Collide.Rename).ok
+}
+
+/// Moves `path` into `dest_dir` (existing API: always picks a collision-free name).
+pub fn move_into(path: str, dest_dir: str) -> bool needs { std.sys.Fs, std.sys.Env } {
+    move_one(path, dest_dir, Collide.Rename).ok
 }
 
 /// Expands a destination typed in a prompt: `~`, `~/x` and relative paths (against `base`).

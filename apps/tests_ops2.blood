@@ -1,0 +1,658 @@
+// tests_ops2.blood — hermetic tests for fm_ops collision policies, recursive copy/move,
+// batch operations, rename validation and the undo journal (trash/rename/copy/move).
+// Every test works in its own /tmp/bloom-ops2-* directory and a temp journal (never HOME).
+namespace bloom.apps
+
+priv fn t_path(root: str, rel: str) -> str {
+    "${root}/${rel}"
+}
+
+priv fn t_mkdir(path: str) needs { std.sys.Fs } {
+    let _ = try {
+        std.sys.Fs.make_dir_all(path.clone())?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+priv fn t_write(path: str, text: str) needs { std.sys.Fs } {
+    let _ = try {
+        let _ = std.sys.Fs.write(path.clone(), std.bytes.of_str(text.clone()))?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+priv fn t_read(path: str) -> str needs { std.sys.Fs } {
+    let s: str = try {
+        std.sys.Fs.read_text(path.clone())?
+    } catch {
+        _ => "".clone()
+    }
+    s
+}
+
+priv fn t_rm(path: str) needs { std.sys.Fs } {
+    let _ = try {
+        std.sys.Fs.remove_tree(path.clone())?
+        true
+    } catch {
+        _ => false
+    }
+    let _ = try {
+        std.sys.Fs.remove(path.clone())?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+priv fn t_lines(journal: str) -> u64 needs { std.sys.Fs } {
+    journal_lines(journal_read_at(journal.clone())).len()
+}
+
+priv fn t_last(journal: str) -> str needs { std.sys.Fs } {
+    let ls: Vec<str> = journal_lines(journal_read_at(journal.clone()))
+    if ls.len() == 0u64 { return "".clone() }
+    ls.get(ls.len() - 1u64) ?? "".clone()
+}
+
+test "ops2: safe_name and path helpers" {
+    assert !safe_name("".clone())
+    assert !safe_name(".".clone())
+    assert !safe_name("..".clone())
+    assert !safe_name("a/b".clone())
+    assert safe_name("notes.txt".clone())
+    assert safe_name("a b".clone())
+    let v: Vec<u8> = []
+    v.push(97u8)
+    v.push(0u8)
+    v.push(98u8)
+    let nul_name: str = v.to_str() ?? "".clone()
+    assert !safe_name(nul_name)
+    assert dest_path("/tmp/x".clone(), "y".clone()) == "/tmp/x/y"
+}
+
+test "ops2: path_exists and unique_child" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-path".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        assert path_exists(root.clone())
+        assert !path_exists(t_path(root.clone(), "nope".clone()))
+        t_write(t_path(root.clone(), "a.txt".clone()), "x".clone())
+        assert unique_child(root.clone(), "a.txt".clone()) == t_path(root.clone(), "a.txt.2".clone())
+        assert unique_child(root.clone(), "a.txt.2".clone()) == t_path(root.clone(), "a.txt.2".clone())
+        assert unique_child(root.clone(), "b.txt".clone()) == t_path(root.clone(), "b.txt".clone())
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: copy_one file, rename on conflict and journal line" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-copy-file".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let src: str = t_path(root.clone(), "src".clone())
+        let destdir: str = t_path(root.clone(), "dest".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(src.clone())
+        t_mkdir(destdir.clone())
+        let file: str = t_path(src.clone(), "a.txt".clone())
+        t_write(file.clone(), "hello".clone())
+        let r: OpResult = copy_one_at(file.clone(), destdir.clone(), Collide.Rename, j.clone())
+        assert r.ok && r.code == "done"
+        assert r.dest == t_path(destdir.clone(), "a.txt".clone())
+        assert t_read(r.dest.clone()) == "hello"
+        assert t_lines(j.clone()) == 1u64
+        let line: str = t_last(j.clone())
+        assert field(line.clone(), 0u64) == "copy"
+        assert field(line.clone(), 1u64) == file
+        assert field(line.clone(), 2u64) == t_path(destdir.clone(), "a.txt".clone())
+        assert field(line.clone(), 3u64) == ""
+        // second copy with Rename makes a.txt.2 and keeps the original
+        let r2: OpResult = copy_one_at(file.clone(), destdir.clone(), Collide.Rename, j.clone())
+        assert r2.ok && r2.code == "done"
+        assert r2.dest == t_path(destdir.clone(), "a.txt.2".clone())
+        assert t_read(r2.dest.clone()) == "hello"
+        assert t_read(t_path(destdir.clone(), "a.txt".clone())) == "hello"
+        assert t_lines(j.clone()) == 2u64
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: copy_one conflict Ask/Skip/Overwrite with backup and undo" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-copy-conflict".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let src: str = t_path(root.clone(), "src".clone())
+        let destdir: str = t_path(root.clone(), "dest".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(src.clone())
+        t_mkdir(destdir.clone())
+        let file: str = t_path(src.clone(), "a.txt".clone())
+        let target: str = t_path(destdir.clone(), "a.txt".clone())
+        t_write(file.clone(), "new".clone())
+        t_write(target.clone(), "old".clone())
+
+        let a: OpResult = copy_one_at(file.clone(), destdir.clone(), Collide.Ask, j.clone())
+        assert !a.ok && a.code == "exists"
+        assert a.dest == target
+        assert a.status.starts_with("exists: ")
+        assert t_read(target.clone()) == "old"
+        assert t_lines(j.clone()) == 0u64
+
+        let s: OpResult = copy_one_at(file.clone(), destdir.clone(), Collide.Skip, j.clone())
+        assert !s.ok && s.code == "skipped"
+        assert s.dest == ""
+        assert t_read(target.clone()) == "old"
+        assert t_lines(j.clone()) == 0u64
+
+        let o: OpResult = copy_one_at(file.clone(), destdir.clone(), Collide.Overwrite, j.clone())
+        assert o.ok && o.code == "done"
+        assert o.dest == target
+        assert t_read(target.clone()) == "new"
+        assert t_lines(j.clone()) == 1u64
+        let line: str = t_last(j.clone())
+        assert field(line.clone(), 0u64) == "copy"
+        let backup: str = field(line.clone(), 3u64)
+        assert backup != ""
+        assert path_exists(backup.clone())
+        assert t_read(backup.clone()) == "old"
+        assert backup.starts_with("/tmp/bloom-ops2-copy-conflict/undo/")
+
+        let u: str = undo_last_from(j.clone())
+        assert u == "undid copy: restored ${target}"
+        assert t_read(target.clone()) == "old"
+        assert !path_exists(backup.clone())
+        assert t_lines(j.clone()) == 0u64
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: copy_one directory recursively, symlink skipped, into-itself refused" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-copy-dir".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let src: str = t_path(root.clone(), "tree".clone())
+        let destdir: str = t_path(root.clone(), "dest".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(src.clone())
+        t_mkdir(t_path(src.clone(), "sub".clone()))
+        t_mkdir(t_path(src.clone(), "sub/deep".clone()))
+        t_mkdir(destdir.clone())
+        t_write(t_path(src.clone(), "a.txt".clone()), "A".clone())
+        t_write(t_path(src.clone(), "sub/b.txt".clone()), "B".clone())
+        t_write(t_path(src.clone(), "sub/deep/c.txt".clone()), "C".clone())
+        let linked: bool = try {
+            std.sys.Fs.symlink("/etc/hostname".clone(), t_path(src.clone(), "link".clone()))?
+            true
+        } catch {
+            _ => false
+        }
+        let r: OpResult = copy_one_at(src.clone(), destdir.clone(), Collide.Rename, j.clone())
+        assert r.ok && r.code == "done"
+        let out: str = t_path(destdir.clone(), "tree".clone())
+        assert r.dest == out
+        assert t_read(t_path(out.clone(), "a.txt".clone())) == "A"
+        assert t_read(t_path(out.clone(), "sub/b.txt".clone())) == "B"
+        assert t_read(t_path(out.clone(), "sub/deep/c.txt".clone())) == "C"
+        if linked { assert !path_exists(t_path(out.clone(), "link".clone())) }
+        // copy into itself (dest_dir == src and dest_dir inside src) must fail up front
+        let r2: OpResult = copy_one_at(src.clone(), src.clone(), Collide.Rename, j.clone())
+        assert !r2.ok && r2.code == "failed"
+        assert r2.status == "copy failed: into itself"
+        let r3: OpResult = copy_one_at(src.clone(), t_path(src.clone(), "sub".clone()), Collide.Rename, j.clone())
+        assert !r3.ok && r3.code == "failed"
+        assert r3.status == "copy failed: into itself"
+        assert !path_exists(t_path(src.clone(), "tree".clone()))
+        assert t_lines(j.clone()) == 1u64
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: copy_one directory depth limit aborts and cleans up" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-copy-depth".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let src: str = t_path(root.clone(), "tree".clone())
+        let destdir: str = t_path(root.clone(), "dest".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(src.clone())
+        t_mkdir(destdir.clone())
+        let cur: str = src.clone()
+        let i: u64 = 1u64
+        while i <= 26u64 {
+            cur = t_path(cur.clone(), "d${i}")
+            t_mkdir(cur.clone())
+            i += 1u64
+        }
+        let r: OpResult = copy_one_at(src.clone(), destdir.clone(), Collide.Rename, j.clone())
+        assert !r.ok && r.code == "failed"
+        assert r.status == "copy failed: depth limit"
+        assert r.dest == ""
+        assert !path_exists(t_path(destdir.clone(), "tree".clone()))
+        assert t_lines(j.clone()) == 0u64
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: move_one file and directory, journal and undo" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-move".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let src: str = t_path(root.clone(), "src".clone())
+        let destdir: str = t_path(root.clone(), "dest".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(src.clone())
+        t_mkdir(destdir.clone())
+        let file: str = t_path(src.clone(), "m.txt".clone())
+        t_write(file.clone(), "M".clone())
+        let r: OpResult = move_one_at(file.clone(), destdir.clone(), Collide.Rename, j.clone())
+        assert r.ok && r.code == "done"
+        assert r.dest == t_path(destdir.clone(), "m.txt".clone())
+        assert !path_exists(file.clone())
+        assert t_read(r.dest.clone()) == "M"
+        assert t_lines(j.clone()) == 1u64
+        let line: str = t_last(j.clone())
+        assert field(line.clone(), 0u64) == "move"
+        assert field(line.clone(), 1u64) == file
+        assert field(line.clone(), 2u64) == t_path(destdir.clone(), "m.txt".clone())
+        assert field(line.clone(), 3u64) == ""
+        let u: str = undo_last_from(j.clone())
+        assert u == "restored ${file}"
+        assert path_exists(file.clone())
+        assert !path_exists(r.dest.clone())
+        assert t_read(file.clone()) == "M"
+        assert t_lines(j.clone()) == 0u64
+        // directory move
+        let dir: str = t_path(src.clone(), "pkg".clone())
+        t_mkdir(dir.clone())
+        t_mkdir(t_path(dir.clone(), "sub".clone()))
+        t_write(t_path(dir.clone(), "sub/x.txt".clone()), "X".clone())
+        t_write(t_path(dir.clone(), "y.txt".clone()), "Y".clone())
+        let r2: OpResult = move_one_at(dir.clone(), destdir.clone(), Collide.Skip, j.clone())
+        assert r2.ok && r2.code == "done"
+        assert r2.dest == t_path(destdir.clone(), "pkg".clone())
+        assert !path_exists(dir.clone())
+        assert t_read(t_path(r2.dest.clone(), "sub/x.txt".clone())) == "X"
+        assert t_read(t_path(r2.dest.clone(), "y.txt".clone())) == "Y"
+        let u2: str = undo_last_from(j.clone())
+        assert u2 == "restored ${dir}"
+        assert path_exists(dir.clone())
+        assert !path_exists(r2.dest.clone())
+        assert t_read(t_path(dir.clone(), "sub/x.txt".clone())) == "X"
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: move_one conflicts Ask/Skip/Rename/Overwrite with backup undo" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-move-conflict".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let src: str = t_path(root.clone(), "src".clone())
+        let destdir: str = t_path(root.clone(), "dest".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(src.clone())
+        t_mkdir(destdir.clone())
+        let file: str = t_path(src.clone(), "a.txt".clone())
+        let target: str = t_path(destdir.clone(), "a.txt".clone())
+        t_write(file.clone(), "new".clone())
+        t_write(target.clone(), "old".clone())
+
+        let a: OpResult = move_one_at(file.clone(), destdir.clone(), Collide.Ask, j.clone())
+        assert !a.ok && a.code == "exists"
+        assert a.dest == target
+        assert path_exists(file.clone())
+        assert t_read(target.clone()) == "old"
+        assert t_lines(j.clone()) == 0u64
+
+        let s: OpResult = move_one_at(file.clone(), destdir.clone(), Collide.Skip, j.clone())
+        assert !s.ok && s.code == "skipped"
+        assert s.dest == ""
+        assert path_exists(file.clone())
+        assert t_lines(j.clone()) == 0u64
+
+        let r: OpResult = move_one_at(file.clone(), destdir.clone(), Collide.Rename, j.clone())
+        assert r.ok && r.code == "done"
+        assert r.dest == t_path(destdir.clone(), "a.txt.2".clone())
+        assert !path_exists(file.clone())
+        assert t_read(r.dest.clone()) == "new"
+        assert t_read(target.clone()) == "old"
+        assert t_lines(j.clone()) == 1u64
+
+        t_write(file.clone(), "newer".clone())
+        let o: OpResult = move_one_at(file.clone(), destdir.clone(), Collide.Overwrite, j.clone())
+        assert o.ok && o.code == "done"
+        assert o.dest == target
+        assert !path_exists(file.clone())
+        assert t_read(target.clone()) == "newer"
+        assert t_lines(j.clone()) == 2u64
+        let backup: str = field(t_last(j.clone()), 3u64)
+        assert backup != ""
+        assert path_exists(backup.clone())
+        assert t_read(backup.clone()) == "old"
+
+        let u: str = undo_last_from(j.clone())
+        assert u == "restored ${file}"
+        assert path_exists(file.clone())
+        assert t_read(file.clone()) == "newer"
+        assert t_read(target.clone()) == "old"
+        assert !path_exists(backup.clone())
+        assert t_lines(j.clone()) == 1u64
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: copy_many_at and move_many_at counters, order and Ask-as-Skip" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-batch".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let src: str = t_path(root.clone(), "src".clone())
+        let destdir: str = t_path(root.clone(), "dest".clone())
+        let mvs: str = t_path(root.clone(), "mvs".clone())
+        let mvd: str = t_path(root.clone(), "mvd".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(src.clone())
+        t_mkdir(destdir.clone())
+        t_mkdir(mvs.clone())
+        t_mkdir(mvd.clone())
+        t_write(t_path(src.clone(), "a.txt".clone()), "A".clone())
+        t_write(t_path(src.clone(), "b.txt".clone()), "B".clone())
+        t_write(t_path(src.clone(), "c.txt".clone()), "N".clone())
+        t_write(t_path(destdir.clone(), "c.txt".clone()), "O".clone())
+        let paths: Vec<str> = [
+            t_path(src.clone(), "a.txt".clone()),
+            t_path(src.clone(), "c.txt".clone()),
+            t_path(src.clone(), "missing.txt".clone()),
+            t_path(src.clone(), "b.txt".clone()),
+        ]
+        let b1: OpBatch = copy_many_at(paths.clone(), destdir.clone(), Collide.Skip, j.clone())
+        assert b1.ok == 2u64 && b1.skipped == 1u64 && b1.failed == 1u64
+        assert b1.results.len() == 4u64
+        assert (b1.results.get(0u64) ?? OpResult { ok: false, code: "".clone(), status: "".clone(), dest: "".clone() }).code == "done"
+        assert (b1.results.get(1u64) ?? OpResult { ok: false, code: "".clone(), status: "".clone(), dest: "".clone() }).code == "skipped"
+        assert (b1.results.get(2u64) ?? OpResult { ok: false, code: "".clone(), status: "".clone(), dest: "".clone() }).code == "failed"
+        assert (b1.results.get(3u64) ?? OpResult { ok: false, code: "".clone(), status: "".clone(), dest: "".clone() }).code == "done"
+        assert t_read(t_path(destdir.clone(), "a.txt".clone())) == "A"
+        assert t_read(t_path(destdir.clone(), "b.txt".clone())) == "B"
+        assert t_read(t_path(destdir.clone(), "c.txt".clone())) == "O"
+        // Ask in a batch behaves as Skip and counts as skipped
+        let one: Vec<str> = [t_path(src.clone(), "c.txt".clone())]
+        let b2: OpBatch = copy_many_at(one.clone(), destdir.clone(), Collide.Ask, j.clone())
+        assert b2.ok == 0u64 && b2.skipped == 1u64 && b2.failed == 0u64
+        assert (b2.results.get(0u64) ?? OpResult { ok: false, code: "".clone(), status: "".clone(), dest: "".clone() }).code == "exists"
+
+        t_write(t_path(mvs.clone(), "m1.txt".clone()), "1".clone())
+        t_write(t_path(mvs.clone(), "m2.txt".clone()), "2new".clone())
+        t_write(t_path(mvs.clone(), "m3.txt".clone()), "3".clone())
+        t_write(t_path(mvd.clone(), "m2.txt".clone()), "2old".clone())
+        let mpaths: Vec<str> = [
+            t_path(mvs.clone(), "m1.txt".clone()),
+            t_path(mvs.clone(), "m2.txt".clone()),
+            t_path(mvs.clone(), "missing.txt".clone()),
+            t_path(mvs.clone(), "m3.txt".clone()),
+        ]
+        let b3: OpBatch = move_many_at(mpaths.clone(), mvd.clone(), Collide.Skip, j.clone())
+        assert b3.ok == 2u64 && b3.skipped == 1u64 && b3.failed == 1u64
+        assert b3.results.len() == 4u64
+        assert (b3.results.get(0u64) ?? OpResult { ok: false, code: "".clone(), status: "".clone(), dest: "".clone() }).code == "done"
+        assert (b3.results.get(1u64) ?? OpResult { ok: false, code: "".clone(), status: "".clone(), dest: "".clone() }).code == "skipped"
+        assert (b3.results.get(2u64) ?? OpResult { ok: false, code: "".clone(), status: "".clone(), dest: "".clone() }).code == "failed"
+        assert (b3.results.get(3u64) ?? OpResult { ok: false, code: "".clone(), status: "".clone(), dest: "".clone() }).code == "done"
+        assert !path_exists(t_path(mvs.clone(), "m1.txt".clone()))
+        assert path_exists(t_path(mvs.clone(), "m2.txt".clone()))
+        assert t_read(t_path(mvd.clone(), "m2.txt".clone())) == "2old"
+        assert t_read(t_path(mvd.clone(), "m1.txt".clone())) == "1"
+        assert t_read(t_path(mvd.clone(), "m3.txt".clone())) == "3"
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: rename_in_at validation, journal and undo" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-rename".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let dir: str = t_path(root.clone(), "d".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(dir.clone())
+        t_write(t_path(dir.clone(), "f.txt".clone()), "F".clone())
+        assert !rename_in_at(dir.clone(), "f.txt".clone(), "/x".clone(), j.clone())
+        assert !rename_in_at(dir.clone(), "f.txt".clone(), "..".clone(), j.clone())
+        assert !rename_in_at(dir.clone(), "../f.txt".clone(), "ok.txt".clone(), j.clone())
+        assert !rename_in_at(dir.clone(), "f.txt".clone(), "f.txt".clone(), j.clone())
+        assert !rename_in_at(dir.clone(), "".clone(), "x.txt".clone(), j.clone())
+        assert path_exists(t_path(dir.clone(), "f.txt".clone()))
+        assert t_lines(j.clone()) == 0u64
+        assert rename_in_at(dir.clone(), "f.txt".clone(), "g.txt".clone(), j.clone())
+        assert path_exists(t_path(dir.clone(), "g.txt".clone()))
+        assert !path_exists(t_path(dir.clone(), "f.txt".clone()))
+        assert t_lines(j.clone()) == 1u64
+        let line: str = t_last(j.clone())
+        assert field(line.clone(), 0u64) == "rename"
+        assert field(line.clone(), 1u64) == t_path(dir.clone(), "f.txt".clone())
+        assert field(line.clone(), 2u64) == t_path(dir.clone(), "g.txt".clone())
+        // existing target is refused, never overwritten
+        t_write(t_path(dir.clone(), "h.txt".clone()), "H".clone())
+        assert !rename_in_at(dir.clone(), "g.txt".clone(), "h.txt".clone(), j.clone())
+        assert t_read(t_path(dir.clone(), "h.txt".clone())) == "H"
+        assert path_exists(t_path(dir.clone(), "g.txt".clone()))
+        assert t_lines(j.clone()) == 1u64
+        // undo restores the original name
+        let u: str = undo_last_from(j.clone())
+        assert u == "restored ${dir}/f.txt"
+        assert path_exists(t_path(dir.clone(), "f.txt".clone()))
+        assert !path_exists(t_path(dir.clone(), "g.txt".clone()))
+        assert t_lines(j.clone()) == 0u64
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: undo journal is LIFO across copy and rename" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-lifo".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let src: str = t_path(root.clone(), "src".clone())
+        let destdir: str = t_path(root.clone(), "dest".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(src.clone())
+        t_mkdir(destdir.clone())
+        t_write(t_path(src.clone(), "a.txt".clone()), "A".clone())
+        t_write(t_path(src.clone(), "b.txt".clone()), "B".clone())
+        let r1: OpResult = copy_one_at(t_path(src.clone(), "a.txt".clone()), destdir.clone(), Collide.Rename, j.clone())
+        assert r1.ok
+        let r2: OpResult = copy_one_at(t_path(src.clone(), "b.txt".clone()), destdir.clone(), Collide.Rename, j.clone())
+        assert r2.ok
+        assert rename_in_at(destdir.clone(), "a.txt".clone(), "a2.txt".clone(), j.clone())
+        assert t_lines(j.clone()) == 3u64
+
+        let u1: str = undo_last_from(j.clone())
+        assert u1 == "restored ${destdir}/a.txt"
+        assert path_exists(t_path(destdir.clone(), "a.txt".clone()))
+        assert !path_exists(t_path(destdir.clone(), "a2.txt".clone()))
+        assert t_lines(j.clone()) == 2u64
+
+        let u2: str = undo_last_from(j.clone())
+        assert u2 == "undid copy: removed ${destdir}/b.txt"
+        assert !path_exists(t_path(destdir.clone(), "b.txt".clone()))
+        assert path_exists(t_path(destdir.clone(), "a.txt".clone()))
+        assert t_lines(j.clone()) == 1u64
+
+        let u3: str = undo_last_from(j.clone())
+        assert u3 == "undid copy: removed ${destdir}/a.txt"
+        assert !path_exists(t_path(destdir.clone(), "a.txt".clone()))
+        assert t_lines(j.clone()) == 0u64
+        assert undo_last_from(j.clone()) == "nothing to undo"
+        assert t_read(t_path(src.clone(), "a.txt".clone())) == "A"
+        assert t_read(t_path(src.clone(), "b.txt".clone())) == "B"
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: undo stale copy, rename, move and backup states" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-stale".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let src: str = t_path(root.clone(), "src".clone())
+        let destdir: str = t_path(root.clone(), "dest".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(src.clone())
+        t_mkdir(destdir.clone())
+        let keep: str = t_path(destdir.clone(), "keep.txt".clone())
+        t_write(keep.clone(), "K".clone())
+
+        // stale copy: destination removed by hand
+        t_write(t_path(src.clone(), "s.txt".clone()), "S".clone())
+        let rc: OpResult = copy_one_at(t_path(src.clone(), "s.txt".clone()), destdir.clone(), Collide.Rename, j.clone())
+        assert rc.ok
+        let cdest: str = rc.dest.clone()
+        t_rm(cdest.clone())
+        let uc: str = undo_last_from(j.clone())
+        assert uc == "undo stale: copy ${cdest}"
+        assert t_lines(j.clone()) == 0u64
+        assert t_read(keep.clone()) == "K"
+        assert path_exists(t_path(src.clone(), "s.txt".clone()))
+
+        // stale rename: renamed file removed by hand
+        t_write(t_path(destdir.clone(), "r.txt".clone()), "R".clone())
+        assert rename_in_at(destdir.clone(), "r.txt".clone(), "r2.txt".clone(), j.clone())
+        t_rm(t_path(destdir.clone(), "r2.txt".clone()))
+        let ur: str = undo_last_from(j.clone())
+        assert ur == "undo stale: rename ${destdir}/r.txt"
+        assert t_lines(j.clone()) == 0u64
+        assert t_read(keep.clone()) == "K"
+
+        // stale move: moved destination removed by hand
+        t_write(t_path(src.clone(), "m.txt".clone()), "M".clone())
+        let rm1: OpResult = move_one_at(t_path(src.clone(), "m.txt".clone()), destdir.clone(), Collide.Skip, j.clone())
+        assert rm1.ok
+        t_rm(rm1.dest.clone())
+        let um: str = undo_last_from(j.clone())
+        assert um == "undo stale: move ${src}/m.txt"
+        assert t_lines(j.clone()) == 0u64
+        assert t_read(keep.clone()) == "K"
+
+        // stale copy with backup: backup removed by hand, dest must stay
+        t_write(t_path(src.clone(), "o.txt".clone()), "NEW".clone())
+        t_write(t_path(destdir.clone(), "o.txt".clone()), "OLD".clone())
+        let ro: OpResult = copy_one_at(t_path(src.clone(), "o.txt".clone()), destdir.clone(), Collide.Overwrite, j.clone())
+        assert ro.ok
+        let backup: str = field(t_last(j.clone()), 3u64)
+        t_rm(backup.clone())
+        let ub: str = undo_last_from(j.clone())
+        assert ub == "undo stale: copy backup ${destdir}/o.txt"
+        assert t_read(t_path(destdir.clone(), "o.txt".clone())) == "NEW"
+        assert t_lines(j.clone()) == 0u64
+        assert t_read(keep.clone()) == "K"
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: manual trash journal line undo and stale trash" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-trashline".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        let from: str = t_path(root.clone(), "restored.txt".clone())
+        let to: str = t_path(root.clone(), "trashfile.txt".clone())
+        let info: str = t_path(root.clone(), "info.trashinfo".clone())
+        t_write(to.clone(), "T".clone())
+        t_write(info.clone(), "info".clone())
+        let _ = journal_append_at(j.clone(), "trash\t${from}\t${to}\t${info}".clone())
+        assert t_lines(j.clone()) == 1u64
+        let ut: str = undo_last_from(j.clone())
+        assert ut == "restored ${from}"
+        assert path_exists(from.clone())
+        assert !path_exists(to.clone())
+        assert !path_exists(info.clone())
+        assert t_read(from.clone()) == "T"
+        assert t_lines(j.clone()) == 0u64
+
+        let from2: str = t_path(root.clone(), "restored2.txt".clone())
+        let to2: str = t_path(root.clone(), "missing-trash.txt".clone())
+        let info2: str = t_path(root.clone(), "info2.trashinfo".clone())
+        let _ = journal_append_at(j.clone(), "trash\t${from2}\t${to2}\t${info2}".clone())
+        let us: str = undo_last_from(j.clone())
+        assert us == "undo stale: trash ${from2}"
+        assert !path_exists(from2.clone())
+        assert t_lines(j.clone()) == 0u64
+
+        // unknown op leaves the line alone
+        let _ = journal_append_at(j.clone(), "bogus\tx\ty".clone())
+        let uu: str = undo_last_from(j.clone())
+        assert uu == "unknown journal op: bogus"
+        assert t_lines(j.clone()) == 1u64
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: journal_append_at creates parents and journal_read_at round-trips" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-journal".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let j: str = t_path(root.clone(), "sub/journal.tsv".clone())
+        assert journal_read_at(j.clone()) == ""
+        assert journal_append_at(j.clone(), "a\tb".clone())
+        assert journal_append_at(j.clone(), "c\td".clone())
+        assert journal_read_at(j.clone()) == "a\tb\nc\td\n"
+        t_rm(root.clone())
+    }
+}
+
+test "ops2: copy_one_at and move_one_at validation failures" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root: str = "/tmp/bloom-ops2-validate".clone()
+        t_rm(root.clone())
+        t_mkdir(root.clone())
+        let src: str = t_path(root.clone(), "src".clone())
+        let destdir: str = t_path(root.clone(), "dest".clone())
+        let j: str = t_path(root.clone(), "journal.tsv".clone())
+        t_mkdir(src.clone())
+        t_mkdir(destdir.clone())
+        let notdir: str = t_path(root.clone(), "file.txt".clone())
+        t_write(notdir.clone(), "x".clone())
+        t_write(t_path(src.clone(), "a.txt".clone()), "A".clone())
+
+        let r1: OpResult = copy_one_at(t_path(src.clone(), "nope.txt".clone()), destdir.clone(), Collide.Rename, j.clone())
+        assert !r1.ok && r1.code == "failed"
+        assert r1.status == "copy failed: missing source"
+        assert r1.dest == ""
+
+        let r2: OpResult = copy_one_at(t_path(src.clone(), "a.txt".clone()), notdir.clone(), Collide.Rename, j.clone())
+        assert !r2.ok && r2.code == "failed"
+        assert r2.status == "copy failed: bad dest dir"
+
+        let r3: OpResult = move_one_at(t_path(src.clone(), "nope2.txt".clone()), destdir.clone(), Collide.Rename, j.clone())
+        assert !r3.ok && r3.code == "failed"
+        assert r3.status == "move failed: missing source"
+
+        let d: str = t_path(root.clone(), "dir".clone())
+        t_mkdir(d.clone())
+        t_write(t_path(d.clone(), "x.txt".clone()), "X".clone())
+        let r4: OpResult = move_one_at(d.clone(), d.clone(), Collide.Rename, j.clone())
+        assert !r4.ok && r4.code == "failed"
+        assert r4.status == "move failed: into itself"
+        assert path_exists(d.clone())
+        assert t_read(t_path(d.clone(), "x.txt".clone())) == "X"
+
+        let r5: OpResult = copy_one_at("/".clone(), destdir.clone(), Collide.Ask, j.clone())
+        assert !r5.ok && r5.code == "failed"
+        assert r5.status == "copy failed: bad name"
+
+        assert t_lines(j.clone()) == 0u64
+        t_rm(root.clone())
+    }
+}
