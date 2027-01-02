@@ -1,0 +1,346 @@
+// tests_multi.blood — multi-selection and visual mode in FmState.
+// Uses throwaway directories under /tmp (created in-test, removed at the end).
+namespace bloom.apps
+
+fn mt_mkdir(p: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.make_dir_all(p.clone())? } catch { _ => () }
+}
+
+fn mt_write(p: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.write(p.clone(), std.bytes.of_str("x".clone()))? } catch { _ => () }
+}
+
+fn mt_rm(p: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove(p.clone())? } catch { _ => () }
+}
+
+fn mt_clean(p: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove_tree(p.clone())? } catch { _ => () }
+}
+
+/// Three files: alpha.txt, beta.txt, gamma.txt (sorted shown order).
+fn mt_fixture3(d: str) needs { std.sys.Fs } {
+    mt_clean(d.clone())
+    mt_mkdir(d.clone())
+    mt_write("${d}/alpha.txt".clone())
+    mt_write("${d}/beta.txt".clone())
+    mt_write("${d}/gamma.txt".clone())
+}
+
+test "multi: Space marks current, moves down, toggles off; fm_marked/fm_targets/fm_marked_count" {
+    provide { std.sys.Host, std.os.Libc } {
+        let d: str = "/tmp/bloom-multi-space".clone()
+        mt_fixture3(d.clone())
+        let st: FmState = fm_open(d.clone())
+        assert st.shown.len() == 3u64
+        assert st.sel == 0u64
+        assert fm_marked_count(st) == 0u64
+        let ch: bool = fm_key(mut st, 32i64)
+        assert ch
+        assert st.sel == 1u64
+        assert fm_marked_count(st) == 1u64
+        let m: Vec<str> = fm_marked(st)
+        assert m.len() == 1u64
+        assert (m.get(0) ?? "").clone() == "alpha.txt"
+        // targets with a mark -> the marked name
+        let tg0: Vec<str> = fm_targets(st)
+        assert tg0.len() == 1u64
+        assert (tg0.get(0) ?? "").clone() == "alpha.txt"
+        // mark the third entry too (G -> gamma, Space)
+        let _ = fm_key(mut st, 71i64)
+        assert st.sel == 2u64
+        let ch_g: bool = fm_key(mut st, 32i64)
+        assert ch_g
+        assert fm_marked_count(st) == 2u64
+        let m2: Vec<str> = fm_marked(st)
+        assert (m2.get(0) ?? "").clone() == "alpha.txt"
+        assert (m2.get(1) ?? "").clone() == "gamma.txt"
+        // back up to alpha and toggle it off
+        let _ = fm_key(mut st, 103i64)
+        assert st.sel == 0u64
+        let ch2: bool = fm_key(mut st, 32i64)
+        assert ch2
+        assert st.sel == 1u64
+        assert fm_marked_count(st) == 1u64
+        let m3: Vec<str> = fm_marked(st)
+        assert (m3.get(0) ?? "").clone() == "gamma.txt"
+        // clear marks -> targets falls back to the selected entry
+        let _ = fm_key(mut st, 85i64)
+        assert fm_marked_count(st) == 0u64
+        let tg: Vec<str> = fm_targets(st)
+        assert tg.len() == 1u64
+        assert (tg.get(0) ?? "").clone() == "beta.txt"
+        mt_clean(d.clone())
+    }
+}
+
+test "multi: fm_targets is empty on an empty dir and Space does nothing there" {
+    provide { std.sys.Host, std.os.Libc } {
+        let d: str = "/tmp/bloom-multi-empty".clone()
+        mt_clean(d.clone())
+        mt_mkdir(d.clone())
+        let st: FmState = fm_open(d.clone())
+        assert st.shown.len() == 0u64
+        let tg: Vec<str> = fm_targets(st)
+        assert tg.len() == 0u64
+        assert fm_marked_count(st) == 0u64
+        let ch: bool = fm_key(mut st, 32i64)
+        assert !ch
+        assert fm_marked_count(st) == 0u64
+        mt_clean(d.clone())
+    }
+}
+
+test "multi: * marks all shown, U clears, Esc clears only when something was marked" {
+    provide { std.sys.Host, std.os.Libc } {
+        let d: str = "/tmp/bloom-multi-star".clone()
+        mt_fixture3(d.clone())
+        let st: FmState = fm_open(d.clone())
+        // nothing to clear yet
+        let esc0: bool = fm_key(mut st, 27i64)
+        assert !esc0
+        let u0: bool = fm_key(mut st, 85i64)
+        assert !u0
+        let star: bool = fm_key(mut st, 42i64)
+        assert star
+        assert fm_marked_count(st) == 3u64
+        let m: Vec<str> = fm_marked(st)
+        assert (m.get(0) ?? "").clone() == "alpha.txt"
+        assert (m.get(1) ?? "").clone() == "beta.txt"
+        assert (m.get(2) ?? "").clone() == "gamma.txt"
+        let tg: Vec<str> = fm_targets(st)
+        assert tg.len() == 3u64
+        let clr: bool = fm_key(mut st, 85i64)
+        assert clr
+        assert fm_marked_count(st) == 0u64
+        // Esc clears marks
+        let _ = fm_key(mut st, 42i64)
+        assert fm_marked_count(st) == 3u64
+        let esc1: bool = fm_key(mut st, 27i64)
+        assert esc1
+        assert fm_marked_count(st) == 0u64
+        let esc2: bool = fm_key(mut st, 27i64)
+        assert !esc2
+        mt_clean(d.clone())
+    }
+}
+
+test "multi: filter drops marks outside shown, refresh drops deleted marks" {
+    provide { std.sys.Host, std.os.Libc } {
+        let d: str = "/tmp/bloom-multi-filter".clone()
+        mt_fixture3(d.clone())
+        mt_write("${d}/delta.txt".clone())
+        let st: FmState = fm_open(d.clone())
+        assert st.shown.len() == 4u64
+        let _ = fm_key(mut st, 42i64)
+        assert fm_marked_count(st) == 4u64
+        // filter: '/' + 'b' -> only beta.txt
+        let _ = fm_key(mut st, 47i64)
+        let _ = fm_key(mut st, 98i64)
+        assert st.filter == "b"
+        assert st.shown.len() == 1u64
+        assert fm_marked_count(st) == 1u64
+        let m: Vec<str> = fm_marked(st)
+        assert (m.get(0) ?? "").clone() == "beta.txt"
+        // Esc leaves the filter -> the other marks were dropped by the refilter
+        let _ = fm_key(mut st, 27i64)
+        assert !st.filtering
+        assert st.shown.len() == 4u64
+        assert fm_marked_count(st) == 1u64
+        // delete the marked file and refresh ('r') -> mark disappears
+        mt_rm("${d}/beta.txt".clone())
+        let _ = fm_key(mut st, 114i64)
+        assert st.shown.len() == 3u64
+        assert fm_marked_count(st) == 0u64
+        // marks for surviving files are kept across refresh
+        let _ = fm_key(mut st, 42i64)
+        assert fm_marked_count(st) == 3u64
+        mt_rm("${d}/gamma.txt".clone())
+        let _ = fm_key(mut st, 114i64)
+        assert st.shown.len() == 2u64
+        assert fm_marked_count(st) == 2u64
+        let m2: Vec<str> = fm_marked(st)
+        assert (m2.get(0) ?? "").clone() == "alpha.txt"
+        assert (m2.get(1) ?? "").clone() == "delta.txt"
+        mt_clean(d.clone())
+    }
+}
+
+test "multi: V visual mode marks the range and recomputes on navigation" {
+    provide { std.sys.Host, std.os.Libc } {
+        let d: str = "/tmp/bloom-multi-visual".clone()
+        mt_fixture3(d.clone())
+        let st: FmState = fm_open(d.clone())
+        assert st.sel == 0u64
+        let v1: bool = fm_key(mut st, 86i64)
+        assert v1
+        assert st.visual && st.v_anchor == 0u64
+        assert fm_marked_count(st) == 1u64
+        // down -> range alpha..beta
+        let _ = fm_key(mut st, K_DOWN)
+        assert st.sel == 1u64
+        assert fm_marked_count(st) == 2u64
+        let m: Vec<str> = fm_marked(st)
+        assert (m.get(0) ?? "").clone() == "alpha.txt"
+        assert (m.get(1) ?? "").clone() == "beta.txt"
+        // down -> range alpha..gamma
+        let _ = fm_key(mut st, K_DOWN)
+        assert st.sel == 2u64
+        assert fm_marked_count(st) == 3u64
+        // up -> range shrinks back to alpha..beta (replaced, not appended)
+        let _ = fm_key(mut st, K_UP)
+        assert st.sel == 1u64
+        assert fm_marked_count(st) == 2u64
+        // V again exits visual, marks stay
+        let v2: bool = fm_key(mut st, 86i64)
+        assert v2
+        assert !st.visual
+        assert fm_marked_count(st) == 2u64
+        // movement outside visual does not touch marks
+        let _ = fm_key(mut st, K_DOWN)
+        assert st.sel == 2u64
+        assert fm_marked_count(st) == 2u64
+        let m2: Vec<str> = fm_marked(st)
+        assert (m2.get(0) ?? "").clone() == "alpha.txt"
+        assert (m2.get(1) ?? "").clone() == "beta.txt"
+        // Esc clears marks
+        let esc: bool = fm_key(mut st, 27i64)
+        assert esc
+        assert fm_marked_count(st) == 0u64
+        assert !st.visual
+        // visual + Esc: enter from sel=2 (gamma), Esc clears
+        let _ = fm_key(mut st, 86i64)
+        assert st.visual && st.v_anchor == 2u64
+        assert fm_marked_count(st) == 1u64
+        let esc2: bool = fm_key(mut st, 27i64)
+        assert esc2
+        assert !st.visual
+        assert fm_marked_count(st) == 0u64
+        // visual + g/G recompute the range with the anchor
+        let _ = fm_key(mut st, 86i64)
+        assert st.visual && st.sel == 2u64
+        let _ = fm_key(mut st, 103i64)
+        assert st.sel == 0u64
+        assert fm_marked_count(st) == 3u64
+        // U also exits visual and clears
+        let u: bool = fm_key(mut st, 85i64)
+        assert u
+        assert !st.visual
+        assert fm_marked_count(st) == 0u64
+        mt_clean(d.clone())
+    }
+}
+
+test "multi: changing directory clears marks and visual (Enter into dir, Backspace up)" {
+    provide { std.sys.Host, std.os.Libc } {
+        let d: str = "/tmp/bloom-multi-cd".clone()
+        mt_clean(d.clone())
+        mt_mkdir(d.clone())
+        mt_mkdir("${d}/sub".clone())
+        mt_write("${d}/sub/inner.txt".clone())
+        mt_write("${d}/top.txt".clone())
+        let st: FmState = fm_open(d.clone())
+        assert st.shown.len() == 2u64
+        let _ = fm_key(mut st, 42i64)
+        assert fm_marked_count(st) == 2u64
+        let _ = fm_key(mut st, 86i64)
+        assert st.visual
+        // entering visual replaces the marks with the one-entry anchor range
+        assert fm_marked_count(st) == 1u64
+        // sub is the first (dirs first) -> Enter opens it
+        assert st.sel == 0u64
+        let en: bool = fm_key(mut st, 13i64)
+        assert en
+        assert st.dir == "${d}/sub"
+        assert st.shown.len() == 1u64
+        assert fm_marked_count(st) == 0u64
+        assert !st.visual
+        // mark inside sub, then Backspace goes up and clears
+        let _ = fm_key(mut st, 42i64)
+        assert fm_marked_count(st) == 1u64
+        let up: bool = fm_key(mut st, 127i64)
+        assert up
+        assert st.dir == d
+        assert fm_marked_count(st) == 0u64
+        assert !st.visual
+        // entering visual and opening a dir also clears visual/marks
+        let _ = fm_key(mut st, 86i64)
+        assert st.visual
+        let en2: bool = fm_key(mut st, 13i64)
+        assert en2
+        assert st.dir == "${d}/sub"
+        assert !st.visual
+        assert fm_marked_count(st) == 0u64
+        mt_clean(d.clone())
+    }
+}
+
+test "multi: fm_frame renders with and without marks (shapes + marked count)" {
+    provide { std.sys.Host, std.os.Libc } {
+        let d: str = "/tmp/bloom-multi-frame".clone()
+        mt_fixture3(d.clone())
+        let st: FmState = fm_open(d.clone())
+        let fb: Vec<u8> = Vec.with_capacity_u8(0u64)
+        let s0: bloom.Scene = fm_frame(mut st, fb.clone())
+        let n0: u64 = s0.shapes.len()
+        assert n0 >= 10u64
+        assert fm_marked_count(st) == 0u64
+        let _ = fm_key(mut st, 42i64)
+        assert fm_marked_count(st) == 3u64
+        let s1: bloom.Scene = fm_frame(mut st, fb.clone())
+        let n1: u64 = s1.shapes.len()
+        assert n1 >= 10u64
+        // with an empty font no glyphs are drawn, so shape count is stable; the marked
+        // state itself is verified above and the row prefix is covered by fm_marked_count.
+        let _ = n0
+        let _ = n1
+        mt_clean(d.clone())
+    }
+}
+
+test "multi: regression — navigation, filter, sort, enter/back still work" {
+    provide { std.sys.Host, std.os.Libc } {
+        let d: str = "/tmp/bloom-multi-regress".clone()
+        mt_clean(d.clone())
+        mt_mkdir(d.clone())
+        mt_mkdir("${d}/sub".clone())
+        mt_write("${d}/sub/inner.txt".clone())
+        mt_write("${d}/alpha.txt".clone())
+        mt_write("${d}/beta.txt".clone())
+        let st: FmState = fm_open(d.clone())
+        assert st.shown.len() == 3u64
+        assert st.sel == 0u64
+        let dn: bool = fm_key(mut st, K_DOWN)
+        assert dn && st.sel == 1u64
+        let upk: bool = fm_key(mut st, K_UP)
+        assert upk && st.sel == 0u64
+        // filter '/' + 'a' then Backspace then Esc
+        let _ = fm_key(mut st, 47i64)
+        assert st.filtering
+        let _ = fm_key(mut st, 97i64)
+        assert st.filter == "a"
+        assert st.shown.len() == 2u64
+        let _ = fm_key(mut st, 127i64)
+        assert st.filter == ""
+        assert st.shown.len() == 3u64
+        let _ = fm_key(mut st, 27i64)
+        assert !st.filtering
+        // sort toggle
+        let _ = fm_key(mut st, 115i64)
+        assert st.sort_size
+        let _ = fm_key(mut st, 115i64)
+        assert !st.sort_size
+        // open sub (sel=0) and come back up
+        let _ = fm_key(mut st, 103i64)
+        let en: bool = fm_key(mut st, 13i64)
+        assert en
+        assert st.dir == "${d}/sub"
+        let bk: bool = fm_key(mut st, 127i64)
+        assert bk
+        assert st.dir == d
+        // G goes to the last shown entry
+        let _ = fm_key(mut st, 71i64)
+        assert st.sel == 2u64
+        mt_clean(d.clone())
+    }
+}
