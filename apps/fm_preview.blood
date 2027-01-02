@@ -1,0 +1,414 @@
+// fm_preview.blood — UI-independent file preview helpers for bloom:
+// preview_kind (text/binary/dir/missing) and preview_lines (sanitized text, hex dump, dir listing).
+// Only depends on std.sys.Fs; no bloom rendering, no fm_state/bfm/fm_ops coupling.
+namespace bloom.apps
+
+/// Maximum bytes sampled to classify a file (text vs binary).
+pub const PREVIEW_KIND_BYTES: u64 = 4096u64
+/// Maximum bytes read for the text preview.
+pub const PREVIEW_TEXT_BYTES: u64 = 65536u64
+/// Hard cap on preview lines returned (even when the caller asks for more).
+pub const PREVIEW_MAX_LINES: u64 = 64u64
+/// Maximum byte length of one text preview line before clipping.
+pub const PREVIEW_LINE_MAX: u64 = 200u64
+
+/// Returns exactly one of "text", "binary", "dir", "missing".
+/// - "missing": lstat failed;
+/// - "dir": lstat says Dir (symlinks are not dirs: lstat answers Symlink, then read is attempted);
+/// - "binary": NUL in the first 4096 bytes, known magic signature, invalid UTF-8, or >30% control bytes;
+/// - "text": everything else, including an empty file.
+/// If lstat succeeds but reading fails (e.g. dangling symlink or permission denied), answers "binary"
+/// conservatively instead of failing.
+pub fn preview_kind(path: str) -> str needs { std.sys.Fs } {
+    let st: std.sys.Stat = try {
+        std.sys.Fs.lstat(path.clone())?
+    } catch {
+        _ => {
+            return "missing".clone()
+        }
+    }
+    let is_dir: bool = match st.kind { std.sys.FileKind.Dir => true, _ => false }
+    if is_dir { return "dir".clone() }
+    let bytes: Vec<u8> = match read_prefix(path.clone(), PREVIEW_KIND_BYTES) {
+        .Some(v) => v,
+        .None => {
+            return "binary".clone()
+        }
+    }
+    if is_binary_prefix(bytes.view_of()) { return "binary".clone() }
+    "text".clone()
+}
+
+/// Reads up to `max_bytes` bytes from the start of `path` (regular files only, symlinks followed).
+/// Uses `read_regular_bounded` when the whole file fits, otherwise falls back to `open` + `read_at`
+/// (because `read_regular_bounded` refuses files larger than its bound).
+/// Returns None when the file cannot be opened or read.
+fn read_prefix(path: str, max_bytes: u64) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let whole: Vec<u8> = []
+    let got_whole: bool = try {
+        whole = std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(path.clone(), max_bytes)?)
+        true
+    } catch {
+        _ => false
+    }
+    if got_whole { return .Some(whole) }
+    let fd: std.os.Fd = try {
+        std.sys.Fs.open(path.clone(), std.sys.OpenHow.ReadNonBlock)?
+    } catch {
+        _ => {
+            return .None
+        }
+    }
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(max_bytes)
+    let ok: bool = true
+    let _ = try {
+        let _n: u64 = std.sys.Fs.read_at(fd, 0u64, max_bytes, mut buf)?
+        true
+    } catch {
+        _ => {
+            ok = false
+            false
+        }
+    }
+    let _ = try { std.sys.Fs.close(move fd)? } catch { _ => () }
+    if !ok { return .None }
+    .Some(std.bytes.Bytes.into_vec(buf))
+}
+
+/// Previews `path` as at most `max_lines` lines.
+/// - max_lines == 0 returns an empty Vec (also for missing paths).
+/// - max_lines is capped at PREVIEW_MAX_LINES (64) internally.
+/// - text: up to 64 KiB read, control bytes (< 0x20 except TAB, and 0x7f) replaced by a space,
+///   CR dropped, high bytes kept when the content is valid UTF-8 (else replaced by '?'),
+///   lines over 200 bytes clipped to 200 plus "…". More than max_lines -> last line is
+///   "… +N more lines". Empty file -> ["(empty file)"].
+/// - binary: hex dump of the first bytes (16 per line, 8-digit offset, ASCII part with '.' for
+///   non-printables); rows are simply truncated to max_lines (no marker line). Empty -> ["(empty file)"].
+/// - dir: "dir · N entries" then up to max_lines-2 names (dirs suffixed "/") and, when truncated,
+///   a final "… +N more"; unreadable dir -> ["dir · unreadable"]; empty dir -> ["dir · 0 entries"].
+/// - missing: ["missing: <path>"].
+/// Read errors after a successful lstat return a single "(unreadable)" line.
+pub fn preview_lines(path: str, max_lines: u64) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if max_lines == 0u64 { return out }
+    let cap: u64 = if max_lines > PREVIEW_MAX_LINES { PREVIEW_MAX_LINES } else { max_lines }
+    let kind: str = preview_kind(path.clone())
+    if kind == "missing".clone() {
+        out.push("missing: ${path}")
+        return out
+    }
+    if kind == "dir".clone() {
+        let entries: Vec<std.sys.DirEntry> = try {
+            std.sys.Fs.list(path.clone())?
+        } catch {
+            _ => {
+                out.push("dir · unreadable".clone())
+                return out
+            }
+        }
+        let n: u64 = entries.len()
+        if n == 0u64 {
+            out.push("dir · 0 entries".clone())
+            return out
+        }
+        out.push("dir · ${n} entries")
+        if cap == 1u64 { return out }
+        let slots: u64 = cap - 2u64
+        let i: u64 = 0u64
+        while i < n && i < slots {
+            let e: std.sys.DirEntry = entries.get(i) ?? std.sys.DirEntry { name: "".clone(), kind: std.sys.FileKind.File, hidden: false }
+            let is_dir: bool = match e.kind { std.sys.FileKind.Dir => true, _ => false }
+            let label: str = if is_dir { "${e.name}/" } else { e.name.clone() }
+            out.push(clip_bytes(label, PREVIEW_LINE_MAX))
+            i += 1u64
+        }
+        if n > slots {
+            let hidden: u64 = n - slots
+            out.push("… +${hidden} more")
+        }
+        return out
+    }
+    if kind == "binary".clone() {
+        let bytes: Vec<u8> = match read_prefix(path.clone(), cap * 16u64) {
+            .Some(v) => v,
+            .None => {
+                out.push("(unreadable)".clone())
+                return out
+            }
+        }
+        if bytes.len() == 0u64 {
+            out.push("(empty file)".clone())
+            return out
+        }
+        let dump: Vec<str> = hex_dump(bytes.view_of(), cap)
+        let i: u64 = 0u64
+        while i < dump.len() {
+            out.push(dump.get(i) ?? "".clone())
+            i += 1u64
+        }
+        return out
+    }
+    // text
+    let raw: Vec<u8> = match read_prefix(path.clone(), PREVIEW_TEXT_BYTES) {
+        .Some(v) => v,
+        .None => {
+            out.push("(unreadable)".clone())
+            return out
+        }
+    }
+    if raw.len() == 0u64 {
+        out.push("(empty file)".clone())
+        return out
+    }
+    let rb: [u8] = raw.view_of()
+    let end: u64 = utf8_trim_end(rb)
+    let probe: Vec<u8> = []
+    let pi: u64 = 0u64
+    while pi < end {
+        probe.push(rb[pi])
+        pi += 1u64
+    }
+    let utf8_ok: bool = try {
+        let _s: str = std.text.from_utf8(probe)?
+        true
+    } catch {
+        _ => false
+    }
+    let lines: Vec<str> = []
+    let cur: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < end {
+        let c: u8 = rb[i]
+        if c == 10u8 {
+            lines.push(cur.to_str() ?? "".clone())
+            cur.clear()
+        } else if c == 13u8 {
+            // drop CR (CRLF newlines)
+        } else if c == 9u8 {
+            cur.push(c)
+        } else if c < 32u8 || c == 127u8 {
+            cur.push(32u8)
+        } else if c >= 128u8 {
+            if utf8_ok { cur.push(c) } else { cur.push(63u8) }
+        } else {
+            cur.push(c)
+        }
+        i += 1u64
+    }
+    if cur.len() > 0u64 { lines.push(cur.to_str() ?? "".clone()) }
+    if lines.len() == 0u64 {
+        out.push("(empty file)".clone())
+        return out
+    }
+    let total: u64 = lines.len()
+    let slots: u64 = if total > cap { cap - 1u64 } else { total }
+    let li: u64 = 0u64
+    while li < slots {
+        let l: str = lines.get(li) ?? "".clone()
+        out.push(clip_bytes(sanitize_line(l.clone()), PREVIEW_LINE_MAX))
+        li += 1u64
+    }
+    if total > cap {
+        let hidden: u64 = total - slots
+        out.push("… +${hidden} more lines")
+    }
+    out
+}
+
+/// Replaces control bytes (< 0x20, except TAB) and DEL (0x7f) with a space; drops CR.
+/// Bytes >= 0x80 are preserved (the input is assumed to be valid UTF-8).
+pub fn sanitize_line(line: str) -> str {
+    let b: [u8] = line.clone()
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < b.len() {
+        let c: u8 = b[i]
+        if c == 13u8 {
+            // drop CR
+        } else if c == 9u8 || (c >= 32u8 && c != 127u8) {
+            out.push(c)
+        } else {
+            out.push(32u8)
+        }
+        i += 1u64
+    }
+    out.to_str() ?? "".clone()
+}
+
+/// Clips `s` to at most `max` bytes on a UTF-8 character boundary, appending "…" when clipped.
+pub fn clip_bytes(s: str, max: u64) -> str {
+    let b: [u8] = s.clone()
+    let n: u64 = b.len()
+    if n <= max { return s.clone() }
+    if max == 0u64 { return "".clone() }
+    let end: u64 = max
+    while end > 0u64 && (b[end] & 192u8) == 128u8 {
+        end -= 1u64
+    }
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < end {
+        out.push(b[i])
+        i += 1u64
+    }
+    let head: str = out.to_str() ?? "".clone()
+    "${head}…"
+}
+
+/// True when `bytes` looks binary: known magic signature, NUL byte, invalid UTF-8
+/// (a multibyte sequence cut by the sample boundary is tolerated), or >30% control bytes.
+pub fn is_binary_prefix(bytes: [u8]) -> bool {
+    let n: u64 = bytes.len()
+    if n == 0u64 { return false }
+    if has_signature(bytes) { return true }
+    let i: u64 = 0u64
+    while i < n {
+        if bytes[i] == 0u8 { return true }
+        i += 1u64
+    }
+    let end: u64 = utf8_trim_end(bytes)
+    let probe: Vec<u8> = []
+    let pi: u64 = 0u64
+    while pi < end {
+        probe.push(bytes[pi])
+        pi += 1u64
+    }
+    let utf8_ok: bool = try {
+        let _s: str = std.text.from_utf8(probe)?
+        true
+    } catch {
+        _ => false
+    }
+    if !utf8_ok { return true }
+    let ctrl: u64 = 0u64
+    let j: u64 = 0u64
+    while j < n {
+        let b: u8 = bytes[j]
+        if (b < 32u8 && b != 9u8 && b != 10u8 && b != 13u8) || b == 127u8 {
+            ctrl += 1u64
+        }
+        j += 1u64
+    }
+    ctrl * 10u64 > n * 3u64
+}
+
+/// Hex dump of `bytes`: up to `max_lines` (capped at PREVIEW_MAX_LINES) rows of 16 bytes.
+/// Format: "00000000  89 50 4e 47 ...  |.PNG...|".
+pub fn hex_dump(bytes: [u8], max_lines: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let n: u64 = bytes.len()
+    let limit: u64 = if max_lines > PREVIEW_MAX_LINES { PREVIEW_MAX_LINES } else { max_lines }
+    let off: u64 = 0u64
+    while off < n && out.len() < limit {
+        let chunk: u64 = if n - off < 16u64 { n - off } else { 16u64 }
+        let row_bytes: Vec<u8> = []
+        let i: u64 = 0u64
+        while i < 16u64 {
+            if i < chunk {
+                let hx: str = hex2(bytes[off + i])
+                let hb: [u8] = hx.clone()
+                let k: u64 = 0u64
+                while k < hb.len() {
+                    row_bytes.push(hb[k])
+                    k += 1u64
+                }
+            } else {
+                row_bytes.push(32u8)
+                row_bytes.push(32u8)
+            }
+            row_bytes.push(32u8)
+            i += 1u64
+        }
+        let row_hex: str = row_bytes.to_str() ?? "".clone()
+        let asc: Vec<u8> = []
+        let j: u64 = 0u64
+        while j < chunk {
+            let c: u8 = bytes[off + j]
+            if c >= 32u8 && c <= 126u8 { asc.push(c) } else { asc.push(46u8) }
+            j += 1u64
+        }
+        let ascii: str = asc.to_str() ?? "".clone()
+        let h: str = hex8(off)
+        out.push("${h}  ${row_hex} |${ascii}|")
+        off += 16u64
+    }
+    out
+}
+
+fn has_signature(b: [u8]) -> bool {
+    let n: u64 = b.len()
+    // PNG
+    if n >= 4u64 && b[0] == 137u8 && b[1] == 80u8 && b[2] == 78u8 && b[3] == 71u8 { return true }
+    // ELF
+    if n >= 4u64 && b[0] == 127u8 && b[1] == 69u8 && b[2] == 76u8 && b[3] == 70u8 { return true }
+    // gzip
+    if n >= 2u64 && b[0] == 31u8 && b[1] == 139u8 { return true }
+    // ZIP
+    if n >= 4u64 && b[0] == 80u8 && b[1] == 75u8 && b[2] == 3u8 && b[3] == 4u8 { return true }
+    // JPEG
+    if n >= 3u64 && b[0] == 255u8 && b[1] == 216u8 && b[2] == 255u8 { return true }
+    // PDF
+    if n >= 4u64 && b[0] == 37u8 && b[1] == 80u8 && b[2] == 68u8 && b[3] == 70u8 { return true }
+    // Mach-O: FE ED FA CE / FE ED FA CF / CE FA ED FE / CF FA ED FE
+    if n >= 4u64 && b[0] == 254u8 && b[1] == 237u8 && b[2] == 250u8 && b[3] == 206u8 { return true }
+    if n >= 4u64 && b[0] == 254u8 && b[1] == 237u8 && b[2] == 250u8 && b[3] == 207u8 { return true }
+    if n >= 4u64 && b[0] == 206u8 && b[1] == 250u8 && b[2] == 237u8 && b[3] == 254u8 { return true }
+    if n >= 4u64 && b[0] == 207u8 && b[1] == 250u8 && b[2] == 237u8 && b[3] == 254u8 { return true }
+    false
+}
+
+fn utf8_seq_len(lead: u8) -> u64 {
+    if lead >= 194u8 && lead <= 223u8 { return 2u64 }
+    if lead >= 224u8 && lead <= 239u8 { return 3u64 }
+    if lead >= 240u8 && lead <= 244u8 { return 4u64 }
+    0u64
+}
+
+/// Length of `b` after dropping a trailing incomplete UTF-8 sequence (if any).
+/// Invalid leads are left in place so UTF-8 validation still rejects them.
+fn utf8_trim_end(b: [u8]) -> u64 {
+    let n: u64 = b.len()
+    if n == 0u64 { return 0u64 }
+    let last: u8 = b[n - 1u64]
+    if last < 128u8 { return n }
+    if (last & 192u8) != 128u8 {
+        // last byte is a lead byte: a sequence that ends there is always incomplete
+        let need: u64 = utf8_seq_len(last)
+        if need == 0u64 { return n }
+        return n - 1u64
+    }
+    let i: u64 = n - 1u64
+    let steps: u64 = 0u64
+    while i > 0u64 && steps < 3u64 && (b[i] & 192u8) == 128u8 {
+        i -= 1u64
+        steps += 1u64
+    }
+    let lead: u8 = b[i]
+    let need: u64 = utf8_seq_len(lead)
+    if need == 0u64 { return n }
+    if n - i < need { return i }
+    n
+}
+
+fn hex_digit(v: u8) -> u8 {
+    if v < 10u8 { 48u8 + v } else { 87u8 + v }
+}
+
+fn hex2(b: u8) -> str {
+    let out: Vec<u8> = []
+    out.push(hex_digit(b / 16u8))
+    out.push(hex_digit(b % 16u8))
+    out.to_str() ?? "".clone()
+}
+
+fn hex8(v: u64) -> str {
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < 8u64 {
+        let sh: u64 = (7u64 - i) * 4u64
+        let d: u64 = (v >> sh) & 15u64
+        out.push(hex_digit(d.to_u8()))
+        i += 1u64
+    }
+    out.to_str() ?? "".clone()
+}

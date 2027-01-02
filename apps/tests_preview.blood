@@ -1,0 +1,257 @@
+// tests_preview.blood — unit tests for fm_preview: preview_kind, preview_lines and helpers.
+namespace bloom.apps
+
+fn tp_bytes(s: str) -> Vec<u8> {
+    std.bytes.of_str(s.clone())
+}
+
+fn tp_write(path: str, bytes: Vec<u8>) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.write(path.clone(), bytes)?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+fn tp_mkdir(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.make_dir_all(path.clone())? } catch { _ => () }
+}
+
+fn tp_clean(path: str) needs { std.sys.Fs } {
+    let _ = try { std.sys.Fs.remove_tree(path.clone())? } catch { _ => () }
+}
+
+test "preview: sanitize_line, clip_bytes, is_binary_prefix and hex_dump helpers" {
+    assert sanitize_line("a\x01b\tc".clone()) == "a b\tc".clone()
+    assert sanitize_line("x\ry\x7fz".clone()) == "xy z".clone()
+    assert sanitize_line("привет".clone()) == "привет".clone()
+    assert clip_bytes("abcdef".clone(), 3u64) == "abc…".clone()
+    assert clip_bytes("ab".clone(), 5u64) == "ab".clone()
+    assert clip_bytes("aёb".clone(), 2u64) == "a…".clone()
+    assert clip_bytes("abc".clone(), 0u64) == "".clone()
+
+    // is_binary_prefix: PNG magic
+    let png: Vec<u8> = []
+    png.push(137u8); png.push(80u8); png.push(78u8); png.push(71u8)
+    png.push(13u8); png.push(10u8); png.push(26u8); png.push(10u8)
+    assert is_binary_prefix(png.view_of())
+    // NUL byte
+    let nul: Vec<u8> = []
+    nul.push(65u8); nul.push(0u8); nul.push(66u8)
+    assert is_binary_prefix(nul.view_of())
+    // invalid UTF-8 byte
+    let bad: Vec<u8> = []
+    bad.push(255u8); bad.push(254u8)
+    assert is_binary_prefix(bad.view_of())
+    // plain text, empty, and multi-byte UTF-8 cut at the sample boundary
+    let txt: Vec<u8> = tp_bytes("hello\nworld\t!".clone())
+    assert !is_binary_prefix(txt.view_of())
+    let empty: Vec<u8> = []
+    assert !is_binary_prefix(empty.view_of())
+    let ru: Vec<u8> = tp_bytes("привет".clone())
+    assert !is_binary_prefix(ru.view_of())
+    let cut: Vec<u8> = []
+    cut.push(104u8) // 'h'
+    cut.push(208u8) // lead of 2-byte Cyrillic char
+    assert !is_binary_prefix(cut.view_of())
+
+    // hex_dump
+    let hb: Vec<u8> = []
+    hb.push(137u8); hb.push(80u8); hb.push(78u8); hb.push(71u8)
+    let hd: Vec<str> = hex_dump(hb.view_of(), 5u64)
+    assert hd.len() == 1u64
+    let hl: str = hd.get(0) ?? "".clone()
+    assert std.text.starts_with(hl.clone(), "00000000  ".clone())
+    assert std.text.contains(hl.clone(), "89 50 4e 47".clone())
+    assert std.text.contains(hl.clone(), "|.PNG|".clone())
+    let hd0: Vec<str> = hex_dump(hb.view_of(), 0u64)
+    assert hd0.len() == 0u64
+}
+
+test "preview: preview_kind distinguishes text, binary, dir, missing and empty" {
+    provide { std.sys.Host, std.os.Libc } {
+        let base: str = "/tmp/bloom-prev-kind".clone()
+        tp_clean(base.clone())
+        tp_mkdir(base.clone())
+
+        let _ = tp_write("${base}/t.txt", tp_bytes("hello\nworld\n".clone()))
+        assert preview_kind("${base}/t.txt".clone()) == "text".clone()
+
+        let _ = tp_write("${base}/empty.txt", Vec.with_capacity_u8(0u64))
+        assert preview_kind("${base}/empty.txt".clone()) == "text".clone()
+
+        let png: Vec<u8> = []
+        png.push(137u8); png.push(80u8); png.push(78u8); png.push(71u8)
+        png.push(13u8); png.push(10u8); png.push(26u8); png.push(10u8)
+        let _ = tp_write("${base}/img.png", png)
+        assert preview_kind("${base}/img.png".clone()) == "binary".clone()
+
+        let nul: Vec<u8> = []
+        nul.push(65u8); nul.push(0u8); nul.push(66u8)
+        let _ = tp_write("${base}/nul.bin", nul)
+        assert preview_kind("${base}/nul.bin".clone()) == "binary".clone()
+
+        let bad: Vec<u8> = []
+        bad.push(255u8); bad.push(254u8)
+        let _ = tp_write("${base}/bad.bin", bad)
+        assert preview_kind("${base}/bad.bin".clone()) == "binary".clone()
+
+        tp_mkdir("${base}/sub")
+        assert preview_kind("${base}/sub".clone()) == "dir".clone()
+
+        assert preview_kind("${base}/nope.txt".clone()) == "missing".clone()
+
+        tp_clean(base.clone())
+    }
+}
+
+test "preview: preview_lines text sanitizes, clips and respects max_lines" {
+    provide { std.sys.Host, std.os.Libc } {
+        let base: str = "/tmp/bloom-prev-text".clone()
+        tp_clean(base.clone())
+        tp_mkdir(base.clone())
+
+        let _ = tp_write("${base}/a.txt", tp_bytes("a\x01b\tc\r\nsecond\n".clone()))
+        let ls: Vec<str> = preview_lines("${base}/a.txt".clone(), 10u64)
+        assert ls.len() == 2u64
+        assert (ls.get(0) ?? "".clone()) == "a b\tc".clone()
+        assert (ls.get(1) ?? "".clone()) == "second".clone()
+
+        let big: Vec<u8> = []
+        let bi: u64 = 0u64
+        while bi < 250u64 {
+            big.push(65u8)
+            bi += 1u64
+        }
+        big.push(10u8)
+        big.push(115u8); big.push(104u8); big.push(111u8); big.push(114u8); big.push(116u8)
+        let _ = tp_write("${base}/long.txt", big)
+        let ll: Vec<str> = preview_lines("${base}/long.txt".clone(), 10u64)
+        assert ll.len() == 2u64
+        let first: str = ll.get(0) ?? "".clone()
+        let fb: [u8] = first.clone()
+        assert fb.len() == 203u64
+        assert fb[200] == 226u8 && fb[201] == 128u8 && fb[202] == 166u8
+        assert (ll.get(1) ?? "".clone()) == "short".clone()
+
+        let _ = tp_write("${base}/many.txt", tp_bytes("1\n2\n3\n4\n5\n".clone()))
+        let m3: Vec<str> = preview_lines("${base}/many.txt".clone(), 3u64)
+        assert m3.len() == 3u64
+        assert (m3.get(0) ?? "".clone()) == "1".clone()
+        assert (m3.get(1) ?? "".clone()) == "2".clone()
+        assert (m3.get(2) ?? "".clone()) == "… +3 more lines".clone()
+
+        let _ = tp_write("${base}/empty.txt", Vec.with_capacity_u8(0u64))
+        let el: Vec<str> = preview_lines("${base}/empty.txt".clone(), 5u64)
+        assert el.len() == 1u64
+        assert (el.get(0) ?? "".clone()) == "(empty file)".clone()
+
+        let z: Vec<str> = preview_lines("${base}/many.txt".clone(), 0u64)
+        assert z.len() == 0u64
+
+        // large text file (> 4096 bytes, > 64 KiB): still classified as text and previewed
+        let big2: Vec<u8> = []
+        let bj: u64 = 0u64
+        while bj < 70000u64 {
+            big2.push(66u8)
+            bj += 1u64
+        }
+        big2.push(10u8)
+        let _ = tp_write("${base}/big.txt", big2)
+        assert preview_kind("${base}/big.txt".clone()) == "text".clone()
+        let bl: Vec<str> = preview_lines("${base}/big.txt".clone(), 2u64)
+        assert bl.len() == 1u64
+        let bl0: str = bl.get(0) ?? "".clone()
+        let blb: [u8] = bl0.clone()
+        assert blb.len() == 203u64
+
+        tp_clean(base.clone())
+    }
+}
+
+test "preview: preview_lines binary hex dump stays within max_lines" {
+    provide { std.sys.Host, std.os.Libc } {
+        let base: str = "/tmp/bloom-prev-bin".clone()
+        tp_clean(base.clone())
+        tp_mkdir(base.clone())
+
+        let v: Vec<u8> = []
+        v.push(137u8); v.push(80u8); v.push(78u8); v.push(71u8)
+        v.push(13u8); v.push(10u8); v.push(26u8); v.push(10u8)
+        v.push(0u8); v.push(0u8); v.push(0u8); v.push(13u8)
+        v.push(73u8); v.push(72u8); v.push(68u8); v.push(82u8)
+        v.push(1u8); v.push(2u8); v.push(3u8); v.push(4u8)
+        let _ = tp_write("${base}/a.png", v)
+
+        let l1: Vec<str> = preview_lines("${base}/a.png".clone(), 1u64)
+        assert l1.len() == 1u64
+        let line0: str = l1.get(0) ?? "".clone()
+        assert std.text.starts_with(line0.clone(), "00000000  ".clone())
+        assert std.text.contains(line0.clone(), "89 50 4e 47".clone())
+        assert std.text.contains(line0.clone(), ".PNG".clone())
+
+        let l5: Vec<str> = preview_lines("${base}/a.png".clone(), 5u64)
+        assert l5.len() == 2u64
+        let line1: str = l5.get(1) ?? "".clone()
+        assert std.text.starts_with(line1.clone(), "00000010  ".clone())
+        assert std.text.contains(line1.clone(), "01 02 03 04".clone())
+
+        let l100: Vec<str> = preview_lines("${base}/a.png".clone(), 100u64)
+        assert l100.len() == 2u64
+
+        tp_clean(base.clone())
+    }
+}
+
+test "preview: preview_lines dir header, entries, truncation and empty dir" {
+    provide { std.sys.Host, std.os.Libc } {
+        let base: str = "/tmp/bloom-prev-dir".clone()
+        tp_clean(base.clone())
+        tp_mkdir(base.clone())
+
+        let _ = tp_write("${base}/alpha.txt", tp_bytes("a".clone()))
+        let _ = tp_write("${base}/beta.txt", tp_bytes("b".clone()))
+        tp_mkdir("${base}/sub")
+
+        let all: Vec<str> = preview_lines(base.clone(), 10u64)
+        assert all.len() == 4u64
+        assert (all.get(0) ?? "".clone()) == "dir · 3 entries".clone()
+        assert (all.get(1) ?? "".clone()) == "alpha.txt".clone()
+        assert (all.get(2) ?? "".clone()) == "beta.txt".clone()
+        assert (all.get(3) ?? "".clone()) == "sub/".clone()
+
+        let t2: Vec<str> = preview_lines(base.clone(), 2u64)
+        assert t2.len() == 2u64
+        assert (t2.get(0) ?? "".clone()) == "dir · 3 entries".clone()
+        assert (t2.get(1) ?? "".clone()) == "… +3 more".clone()
+
+        let t3: Vec<str> = preview_lines(base.clone(), 3u64)
+        assert t3.len() == 3u64
+        assert (t3.get(1) ?? "".clone()) == "alpha.txt".clone()
+        assert (t3.get(2) ?? "".clone()) == "… +2 more".clone()
+
+        let empty_dir: str = "/tmp/bloom-prev-dir-empty".clone()
+        tp_clean(empty_dir.clone())
+        tp_mkdir(empty_dir.clone())
+        let el: Vec<str> = preview_lines(empty_dir.clone(), 10u64)
+        assert el.len() == 1u64
+        assert (el.get(0) ?? "".clone()) == "dir · 0 entries".clone()
+
+        tp_clean(empty_dir.clone())
+        tp_clean(base.clone())
+    }
+}
+
+test "preview: preview_lines missing path and max_lines zero" {
+    provide { std.sys.Host, std.os.Libc } {
+        let p: str = "/tmp/bloom-prev-does-not-exist-42/nope.txt".clone()
+        let m: Vec<str> = preview_lines(p.clone(), 5u64)
+        assert m.len() == 1u64
+        let line: str = m.get(0) ?? "".clone()
+        assert std.text.starts_with(line.clone(), "missing: ".clone())
+        assert line == "missing: ${p}"
+        let z: Vec<str> = preview_lines(p.clone(), 0u64)
+        assert z.len() == 0u64
+    }
+}
